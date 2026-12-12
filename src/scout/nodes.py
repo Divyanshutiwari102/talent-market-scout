@@ -759,7 +759,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "Demand volume",
             f"{n_relevant} relevant posting(s) across {n_employers} distinct "
             f"employer(s) — "
-            f"{'fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement.' if recency < 25 else 'move quickly: this is an active market.' if recency >= 50 else 'a steady flow: not especially fast, not stalled.'}"
+            f"{'a thin pool: broaden the title or location.' if n_relevant < 10 else 'move quickly: this is an active market.' if recency >= 50 and n_relevant >= 30 else 'fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement.' if recency < 25 else 'a steady flow: not especially fast, not stalled.'}"
             + (
                 " Hiring is spread across many employers — no single employer dominates."
                 if n_relevant and top_employer_share < 0.10

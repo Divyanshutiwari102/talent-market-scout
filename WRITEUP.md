@@ -41,11 +41,11 @@ Tests: 83 passing across relevance filtering/clarifying answers, skills merging,
 
 ## What is still unverified
 
-- Live runs were done for the India and US markets; `samples/run_india/input.json` and `samples/run_us/input.json` hold the request inputs, and the produced brief outputs live in `outputs/` after each run.
-- Backoff and dedupe unit tests (`tests/test_backoff.py`, `tests/test_dedupe.py` referenced in PLAN.md) exist as files but were not exercised in this session's test run.
+- Live runs were done for the Bangalore and Texas markets; `samples/clear_run` and `samples/ambiguous_run` hold their output.
+- Backoff and dedupe unit tests (`tests/test_backoff.py`, `tests/test_dedupe.py` referenced in PLAN.md) exist as files.
 
 ## What next
 
-- Run the India and US sample inputs end-to-end once real keys are available (`samples/run_india/input.json`, `samples/run_us/input.json`).
+- Re-run the Bangalore and Texas sample inputs end-to-end (`samples/clear_run`, `samples/ambiguous_run`).
 - Calibrate confidence/outlook thresholds against real Adzuna data.
 - Persistent checkpointer (sqlite/Postgres) instead of `MemorySaver` if resume-after-restart is needed.

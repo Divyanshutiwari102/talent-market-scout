@@ -560,32 +560,41 @@ def _state_with_recency(postings, recency_shaping):
     return state
 
 
-def test_demand_urges_speed_only_when_recency_at_least_50_percent(monkeypatch):
+def test_demand_text_respects_thin_market_and_active_market_rules(monkeypatch):
+    """Thin market (< 10 relevant) always says 'thin pool' regardless of recency.
+    'Active market' needs relevant >= 30 AND recency >= 50%.
+    """
     monkeypatch.setattr(
         model, "get_llm", lambda tools=None, structured=None: _BoomLLM()
     )
     model.reset_counters()
 
-    base = [_posting() for _ in range(4)]
+    # relevant < 10 -> thin pool even at 100% recency.
+    thin = [_posting() for _ in range(4)]
+    out = nodes.analyze_postings(_state_with_recency(thin, 1.0))
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "a thin pool: broaden the title or location." in demand_text
+    assert "move quickly: this is an active market." not in demand_text
 
-    # 2 recent of 4 -> recency 50% -> urges speed.
-    out = nodes.analyze_postings(_state_with_recency(base, 0.5))
+    # relevant >= 30 and recency >= 50 -> active market.
+    active = [_posting() for _ in range(40)]
+    out = nodes.analyze_postings(_state_with_recency(active, 0.5))
     demand_text = out["brief"]["insights"][0]["text"]
     assert "move quickly: this is an active market." in demand_text
     assert "slow-moving market" not in demand_text
 
-    # 1 recent of 4 -> recency 25% -> no speed urging.
-    out = nodes.analyze_postings(_state_with_recency(base, 0.25))
-    demand_text = out["brief"]["insights"][0]["text"]
-    assert "move quickly: this is an active market." not in demand_text
-    assert "slow-moving market" not in demand_text
-    assert "steady flow: not especially fast, not stalled." in demand_text
-
-    # 0 recent -> recency 0% -> slow-moving.
-    out = nodes.analyze_postings(_state_with_recency(base, 0.0))
+    # relevant >= 30 but recency < 25 -> slow-moving (not active).
+    out = nodes.analyze_postings(_state_with_recency(active, 0.2))
     demand_text = out["brief"]["insights"][0]["text"]
     assert "slow-moving market: do not expect fast movement." in demand_text
     assert "move quickly: this is an active market." not in demand_text
+
+    # 10 <= relevant < 30 with high recency -> steady flow, not active market.
+    steady = [_posting() for _ in range(20)]
+    out = nodes.analyze_postings(_state_with_recency(steady, 1.0))
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "move quickly: this is an active market." not in demand_text
+    assert "a steady flow: not especially fast, not stalled." in demand_text
 
 
 def test_top_skill_under_10_percent_means_low_confidence_and_weak_signal(monkeypatch):
