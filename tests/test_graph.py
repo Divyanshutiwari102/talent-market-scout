@@ -35,6 +35,14 @@ class FakeLLM:
                 questions=[],
                 normalized={"role": "data analyst", "location": "bangalore"},
             )
+        if self.mode == "ambiguous_no_role":
+            # LLM leaves the role for the clarifying question (parsed role is
+            # empty): normalized has location only.
+            return ParseRequestOut(
+                ambiguous=True,
+                questions=[ClarifyingQuestion(field="role", question="What kind of engineer?")],
+                normalized={"location": "texas"},
+            )
         return ParseRequestOut(
             ambiguous=True,
             questions=[ClarifyingQuestion(field="role", question="What kind of engineer?")],
@@ -133,3 +141,30 @@ def test_fewer_than_10_relevant_broadens_twice_then_continues(monkeypatch):
     # A coverage note is visible in run notes / state.
     notes = " ".join(snap.values.get("run_notes", []))
     assert "Coverage note" in notes or bool(snap.values.get("coverage_note"))
+
+
+def test_nounless_role_answer_keeps_noun_from_raw_request(monkeypatch):
+    """Issue 1: parsed role is empty, so the noun must come from the raw request.
+
+    Real request "Engineer, Texas", role answer "Software" -> role "Software
+    Engineer", not "Software".
+    """
+    _patch(monkeypatch, mode="ambiguous_no_role")
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "t-role-merge"}}
+    state = {"request": {"raw": "Engineer, Texas"}, "run_notes": []}
+
+    # First invoke -> interrupted at ask_user with the role question.
+    graph.invoke(state, config)
+    snap = graph.get_state(config)
+    questions = _interrupt_questions(snap)
+    assert questions and questions[0]["field"] == "role"
+
+    # Resume with a noun-less answer: _merge_role must keep the noun from the
+    # raw request ("Engineer").
+    graph.invoke(Command(resume=["Software"]), config)
+    snap2 = graph.get_state(config)
+    assert snap2.next == (), "resume must run to END"
+    assert snap2.values.get("request", {}).get("role") == "Software Engineer", (
+        snap2.values.get("request")
+    )

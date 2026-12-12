@@ -1,5 +1,7 @@
 """analyze_postings builds a complete Pydantic brief; write_brief writes JSON+Markdown."""
 
+from datetime import datetime, timedelta, timezone
+
 from langchain_core.messages import AIMessage
 
 from src.scout import model, tools, nodes
@@ -517,3 +519,93 @@ def test_write_brief_writes_json_and_markdown(tmp_path, monkeypatch):
         assert "Assumption: test." in markdown
     finally:
         os.chdir(orig_cwd)
+
+
+class _BoomLLM:
+    """LLM that always raises, forcing the Python template path."""
+
+    def invoke(self, input):
+        raise RuntimeError("gemini is down")
+
+
+class _SkillListLLM:
+    """Returns a fixed per-posting skill list."""
+
+    def __init__(self, per_posting):
+        self.per_posting = per_posting
+
+    def invoke(self, input):
+        return BatchSkills(postings=self.per_posting)
+
+
+def _state_with_recency(postings, recency_shaping):
+    """Build a brief state with postings shaped so recency_pct lands as intended.
+
+    recency_shaping: fraction (0.0-1.0) of postings made recent (within 14 days).
+    """
+    now = datetime.now(timezone.utc)
+    recent = (now - timedelta(days=2)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    old = (now - timedelta(days=30)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    n = len(postings)
+    n_recent = max(0, min(n, int(round(recency_shaping * n))))
+    dated = []
+    for i, p in enumerate(postings):
+        created = recent if i < n_recent else old
+        dated.append(dict(p, created=created, redirect_url=f"https://x.com/r-{i}"))
+    state = _brief_state(dated)
+    state["search_plan"] = {
+        **state["search_plan"],
+        "adzuna_total_count": n,
+    }
+    return state
+
+
+def test_demand_urges_speed_only_when_recency_at_least_50_percent(monkeypatch):
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _BoomLLM()
+    )
+    model.reset_counters()
+
+    base = [_posting() for _ in range(4)]
+
+    # 2 recent of 4 -> recency 50% -> urges speed.
+    out = nodes.analyze_postings(_state_with_recency(base, 0.5))
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "move quickly: this is an active market." in demand_text
+    assert "slow-moving market" not in demand_text
+
+    # 1 recent of 4 -> recency 25% -> no speed urging.
+    out = nodes.analyze_postings(_state_with_recency(base, 0.25))
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "move quickly: this is an active market." not in demand_text
+    assert "slow-moving market" not in demand_text
+    assert "steady flow: not especially fast, not stalled." in demand_text
+
+    # 0 recent -> recency 0% -> slow-moving.
+    out = nodes.analyze_postings(_state_with_recency(base, 0.0))
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "slow-moving market: do not expect fast movement." in demand_text
+    assert "move quickly: this is an active market." not in demand_text
+
+
+def test_top_skill_under_10_percent_means_low_confidence_and_weak_signal(monkeypatch):
+    """Top skill in under 10% of postings -> Low confidence, weak-signal wording."""
+    per_posting = [["python"]] + [[f"sole-skill-{i}"] for i in range(19)]
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkillListLLM(per_posting)
+    )
+    model.reset_counters()
+
+    postings = [dict(_posting(), redirect_url=f"https://x.com/{i}") for i in range(20)]
+    state = _brief_state(postings)
+    state["search_plan"] = {
+        **state["search_plan"],
+        "adzuna_total_count": 20,
+        "from_original_title": 20,
+        "from_broadened": 0,
+    }
+    out = nodes.analyze_postings(state)
+    skills_text = out["brief"]["insights"][2]["text"]
+    assert "the top skill (python) appears in under 10% of postings" in skills_text
+    assert "signal is too weak to rank skills" in skills_text
+    assert out["brief"]["insights"][2]["confidence"] == "Low"

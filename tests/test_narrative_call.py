@@ -82,9 +82,10 @@ def test_one_narrative_call_writes_summary_and_insights(monkeypatch):
     assert len(brief["insights"]) == 4
     by_title = {ins["title"]: ins["text"] for ins in brief["insights"]}
     # Demand (0) and recency (3) text come from Python, never the LLM.
+    # Recency is 100% (>= 50%) so the demand insight urges speed.
     assert by_title["Demand volume"] == (
         "2 relevant posting(s) across 1 distinct employer(s) — "
-        "a thin pool: broaden the title or location."
+        "move quickly: this is an active market."
     )
     assert by_title["Pay disclosure"] == "Budget around the median band."
     assert by_title["Skills signal"] == (

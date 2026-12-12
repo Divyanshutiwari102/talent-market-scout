@@ -198,6 +198,12 @@ def apply_answers(state: ScoutState) -> ScoutState:
     qa_pairs = list(state.get("qa_pairs", []))
     run_notes = list(state.get("run_notes", []))
     original_role = request.get("role", "")
+    if not original_role:
+        # The LLM may have left a vague role (e.g. just "Engineer") for the
+        # clarifying question, so the parsed role is empty. Recover the role
+        # noun from the raw request so a noun-less answer like "Software"
+        # keeps it: "Engineer, Texas" + "Software" -> "Software Engineer".
+        original_role = (request.get("raw") or "").split(",")[0].strip()
 
     for i, q in enumerate(questions):
         field = q.get("field") if isinstance(q, dict) else None
@@ -574,10 +580,13 @@ def _confidence_skills(n_relevant: int, top_share: float) -> str:
     """High only when there is volume and the top skill covers >= 30%.
 
     A top skill under 30% of postings lowers confidence to Medium — the
-    market is not converging on a clear skill set.
+    market is not converging on a clear skill set. A top skill under 10% of
+    postings means the signal is too weak to rank skills at all -> Low.
     """
     if n_relevant >= 20 and top_share >= 0.30:
         return "High"
+    if top_share < 0.10:
+        return "Low"
     if 5 <= n_relevant < 20 or top_share < 0.30:
         return "Medium"
     return "Low"
@@ -680,6 +689,18 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     top_share = 0.0
     if n_relevant and skills:
         top_share = max(skills.values()) / n_relevant
+    # Skills insight wording: when the top skill is under 10% of postings the
+    # signal is too weak to rank skills (confidence is Low for that case too).
+    if top_share < 0.10 and skills:
+        _lead_skill = max(skills, key=skills.get)
+        skills_comment = (
+            f"the top skill ({_lead_skill}) appears in under 10% of postings — "
+            f"the signal is too weak to rank skills."
+        )
+    elif top_skills:
+        skills_comment = f"screen for {', '.join(top_skills[:5])}."
+    else:
+        skills_comment = "no single skill appears in at least 3 postings."
 
     # Confidence levels (Python thresholds from PLAN.md).
     disclosing = pay["disclosing"]
@@ -738,7 +759,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "Demand volume",
             f"{n_relevant} relevant posting(s) across {n_employers} distinct "
             f"employer(s) — "
-            f"{'fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement.' if recency < 25 else 'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}"
+            f"{'fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement.' if recency < 25 else 'move quickly: this is an active market.' if recency >= 50 else 'a steady flow: not especially fast, not stalled.'}"
             + (
                 " Hiring is spread across many employers — no single employer dominates."
                 if n_relevant and top_employer_share < 0.10
@@ -756,8 +777,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         ),
         (
             "Skills signal",
-            f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — "
-            f"screen for {', '.join(top_skills[:5]) or 'no single skill appears in at least 3 postings'}.",
+            f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — {skills_comment}",
             _confidence_skills(n_relevant, top_share),
             n_relevant,
         ),

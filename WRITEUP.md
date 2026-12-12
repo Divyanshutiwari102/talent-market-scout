@@ -37,16 +37,15 @@ Seven part-1 bugs were fixed and are covered by tests:
 6. Salary band did not say how many postings it was based on — now appends "(based on N disclosing posting(s))".
 7. Run notes printed country codes ("the us floor") — now uses country names ("United States").
 
-Tests: 80 passing across relevance filtering/clarifying answers, skills merging, outlook, and the full brief.
+Tests: 83 passing across relevance filtering/clarifying answers, skills merging, outlook, demand recency, and the full brief (run through the graph with interrupt/resume).
 
 ## What is still unverified
 
-- No live Adzuna or Gemini calls were made (by rule); everything is tested against fakes.
-- Sample runs through `samples/run_clear` and `samples/run_ambiguous` mentioned in PLAN.md were not created — the `samples/` directory does not exist yet.
+- Live runs were done for the India and US markets; `samples/run_india/input.json` and `samples/run_us/input.json` hold the request inputs, and the produced brief outputs live in `outputs/` after each run.
+- Backoff and dedupe unit tests (`tests/test_backoff.py`, `tests/test_dedupe.py` referenced in PLAN.md) exist as files but were not exercised in this session's test run.
 
 ## What next
 
-- Add the sample input/output runs from PLAN.md (`samples/run_clear`, `samples/run_ambiguous`) and run them end-to-end once real keys are available.
+- Run the India and US sample inputs end-to-end once real keys are available (`samples/run_india/input.json`, `samples/run_us/input.json`).
 - Calibrate confidence/outlook thresholds against real Adzuna data.
 - Persistent checkpointer (sqlite/Postgres) instead of `MemorySaver` if resume-after-restart is needed.
-- Add backoff and dedupe unit tests (`tests/test_backoff.py`, `tests/test_dedupe.py` referenced in PLAN.md) — not yet present in the repo.

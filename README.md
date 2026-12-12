@@ -89,10 +89,10 @@ Conditional edges: (1) clarify or skip, (2) enough postings or broaden/refetch (
 
 - **LLM:** Gemini, model name read from `.env` (`GEMINI_MODEL`). Key via `GOOGLE_API_KEY` (`GEMINI_API_KEY` fallback).
 - **Graph:** LangGraph `StateGraph` with a typed state (`ScoutState`, `TypedDict`) and `MemorySaver` checkpointer.
-- **Adzuna:** exposed as a LangChain `@tool` bound to the model; dedupe by `redirect_url`, falling back to title+company+location.
+- **Adzuna:** exposed as a LangChain `@tool` bound to the model; dedupe by `redirect_url`, falling back to title+company+description triples (location is deliberately not part of the key).
 - **Structured output:** Pydantic models via `with_structured_output(schema=..., method="json_schema")`.
 - **Numbers:** all statistics computed in Python; the LLM only writes narrative text and extracts skills.
-- **Salary:** treated as annual only; hourly rates annualized at 40 h/week × 52 weeks with an assumption noted. `salary_is_predicted` is excluded from pay statistics.
+- **Salary:** treated as annual only; no hourly/monthly conversion is ever attempted (currency-blind limits can't be trusted). `salary_is_predicted` is excluded from pay statistics.
 
 ## Assumptions (claims limited to what the code does)
 
