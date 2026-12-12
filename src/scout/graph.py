@@ -42,6 +42,7 @@ def build_graph():
     builder.add_node("filter_relevant", nodes.filter_relevant)
     builder.add_node("broaden_query", nodes.broaden_query)
     builder.add_node("analyze_postings", nodes.analyze_postings)
+    builder.add_node("write_brief", nodes.write_brief)
 
     builder.set_entry_point("parse_request")
     builder.add_conditional_edges(
@@ -59,6 +60,7 @@ def build_graph():
         {"broaden_query": "broaden_query", "analyze_postings": "analyze_postings"},
     )
     builder.add_edge("broaden_query", "fetch_postings")
-    builder.add_edge("analyze_postings", END)
+    builder.add_edge("analyze_postings", "write_brief")
+    builder.add_edge("write_brief", END)
 
     return builder.compile(checkpointer=MemorySaver())

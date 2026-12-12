@@ -44,9 +44,14 @@ def main() -> None:
         sys.exit(2)
 
     graph = build_graph()
-    thread_id = "scout-run"
+    run_id = "scout-run"
+    thread_id = run_id
     config = {"configurable": {"thread_id": thread_id}}
-    state = {"request": {"raw": request_text}, "run_notes": []}
+    state = {
+        "request": {"raw": request_text},
+        "run_notes": [],
+        "run_id": run_id,
+    }
 
     def _interrupt_questions(snap):
         for task in snap.tasks:
@@ -80,12 +85,17 @@ def main() -> None:
     postings = final.get("postings", [])
     run_notes = final.get("run_notes", [])
     request = final.get("request", {})
+    output_paths = final.get("output_paths") or {}
 
     print("\n=== Scout run complete ===")
     print(f"Request: {request.get('role')} | {request.get('location')} | {request.get('seniority')}")
     print(f"Postings fetched: {len(postings)}")
     if final.get("fetch_error"):
         print(f"Fetch error: {final['fetch_error']}")
+    if output_paths.get("json"):
+        print(f"Brief JSON: {output_paths['json']}")
+    if output_paths.get("md"):
+        print(f"Brief Markdown: {output_paths['md']}")
     print("\nRun notes:")
     for note in run_notes:
         print(f"  - {note}")

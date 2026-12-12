@@ -5,7 +5,7 @@ from langgraph.types import Command
 
 from src.scout import model, tools
 from src.scout.graph import build_graph
-from src.scout.state import ParseRequestOut
+from src.scout.state import ParseRequestOut, ClarifyingQuestion
 
 
 class FakeLLM:
@@ -37,7 +37,7 @@ class FakeLLM:
             )
         return ParseRequestOut(
             ambiguous=True,
-            questions=["What kind of engineer?"],
+            questions=[ClarifyingQuestion(field="role", question="What kind of engineer?")],
             normalized={"role": "engineer", "location": "texas"},
         )
 
