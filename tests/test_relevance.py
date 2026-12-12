@@ -48,6 +48,41 @@ def test_filter_keeps_all_when_no_variants():
     assert len(nodes.filter_relevant(state)["relevant_postings"]) == 2
 
 
+def test_broadening_retains_every_title_searched_so_far():
+    """broaden_query must never drop the original title from title_variants:
+    every title searched at any stage stays matchable by filter_relevant."""
+    state = {
+        "request": {"role": "Senior Data Analyst"},
+        "search_plan": {
+            "country": "us",
+            "query": "senior data analyst",
+            "location": "Austin",
+            "title_variants": ["senior data analyst"],
+            "broaden_stage": 0,
+        },
+    }
+    plan = nodes.broaden_query(state)["search_plan"]
+    assert plan["title_variants"] == ["senior data analyst", "data analyst"], plan["title_variants"]
+
+
+def test_filter_relevant_keeps_postings_from_every_title_searched():
+    # Variants after broadening include the original title plus every
+    # broadened title — postings from any of them stay relevant.
+    state = {
+        "search_plan": {"title_variants": ["senior data analyst", "data analyst", "business analyst"]},
+        "postings": [
+            _posting("Senior Data Analyst"),     # the original title searched
+            _posting("Data Analyst"),            # broadened title
+            _posting("Business Analyst"),        # broadened title
+            _posting("Barista"),                 # never searched -> dropped
+        ],
+    }
+    out = nodes.filter_relevant(state)
+    assert [p["title"] for p in out["relevant_postings"]] == [
+        "Senior Data Analyst", "Data Analyst", "Business Analyst",
+    ]
+
+
 # --- apply_answers: mapped by FIELD, never by position, never split on commas ---
 
 
