@@ -292,9 +292,15 @@ def fetch_postings(state: ScoutState) -> ScoutState:
     deduped = tools._dedupe(combined)
     n_original = sum(1 for p in deduped if not p.get("_broadened"))
     n_broadened = sum(1 for p in deduped if p.get("_broadened"))
+    # The hiring outlook reports the ORIGINAL search's Adzuna total count, so
+    # broadened retries never overwrite it (see PLAN.md section 7).
+    if "adzuna_total_count" in plan:
+        total_count_value = int(plan.get("adzuna_total_count") or 0)
+    else:
+        total_count_value = adzuna_count
     updated_plan = {
         **plan,
-        "adzuna_total_count": adzuna_count,
+        "adzuna_total_count": total_count_value,
         "from_original_title": n_original,
         "from_broadened": n_broadened,
     }
@@ -352,6 +358,23 @@ def base_role(role: str) -> str:
     return _strips_seniority(role)
 
 
+def _merge_variants(existing: list[str], *additions: str) -> list[str]:
+    """Merge new title variants into the ones searched so far, deduped.
+
+    The original title is never dropped: every variant searched at any stage
+    stays in the list so filter_relevant can match postings from every title
+    searched so far.
+    """
+    merged: list[str] = []
+    seen: set[str] = set()
+    for v in [*existing, *additions]:
+        v = str(v).strip().lower()
+        if v and v not in seen:
+            seen.add(v)
+            merged.append(v)
+    return merged
+
+
 def broaden_query(state: ScoutState) -> ScoutState:
     """Broaden the search plan, not the original request.
 
@@ -374,25 +397,30 @@ def broaden_query(state: ScoutState) -> ScoutState:
 
     if stage == 0:
         # First broaden: drop seniority; if unchanged, use related titles.
+        # Accumulate variants: the original title stays matchable forever.
+        existing_variants = plan.get("title_variants") or []
         if base != role:
             plan["query"] = base
-            plan["title_variants"] = [base]
+            plan["title_variants"] = _merge_variants(existing_variants, base)
         elif related:
             plan["query"] = related[0]
-            plan["title_variants"] = [role, related[0]]
+            plan["title_variants"] = _merge_variants(existing_variants, related[0])
         else:
             plan["query"] = role
-            plan["title_variants"] = [role]
+            plan["title_variants"] = _merge_variants(existing_variants)
         plan["broaden_stage"] = 1
     else:
         # Second broaden: wider location + next related title.
         plan["location"] = ""  # nationwide within the chosen country
+        existing_variants = plan.get("title_variants") or []
         if related and len(related) > 1:
             plan["query"] = related[1]
-            plan["title_variants"] = [role] + related
+            plan["title_variants"] = _merge_variants(existing_variants, *related)
         elif related:
             plan["query"] = related[0]
-            plan["title_variants"] = [role, related[0]]
+            plan["title_variants"] = _merge_variants(existing_variants, related[0])
+        else:
+            plan["title_variants"] = _merge_variants(existing_variants)
         plan["broaden_stage"] = 2
 
     return {
@@ -437,7 +465,7 @@ def _extract_skills(
                 f"{p.get('description','')[:1000]}"
             )
         try:
-            out = structured_llm.invoke(prompt)
+            out = llm.invoke(prompt)
             got = list(getattr(out, "postings", []) or [])
             while len(got) < len(batch):
                 got.append([])
@@ -549,6 +577,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     skills_llm = model.get_llm(structured=BatchSkills)
     per_posting_skills = _extract_skills(relevant, skills_llm, run_notes)
     skills = analysis.merge_skills(per_posting_skills)
+    if not skills and n_relevant:
+        run_notes.append(
+            "Assumption: no skills were extracted from the description snippets "
+            "(skills extraction returned nothing for every posting); the skills "
+            "section is left empty in the brief - not a market signal."
+        )
     top_skills = list(skills.keys())[:10]
     top3_share = 0.0
     if n_relevant and skills:
@@ -641,7 +675,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # Python passes every number as a fact; the model must not invent any.
     # Python sets confidence and posting_count on every insight.
     template_summary = (
-        f"The market for {job_title} in {request.get('location') or location} "
+        f"The market for {job_title} in {request.get('location') or plan.get('location') or 'unspecified'} "
         f"shows {n_relevant} relevant posting(s) out of {len(postings)} fetched "
         f"({n_original} from the original title, {n_broadened} from broadened searches). "
         f"{'Pay data is limited.' if disclosing < 5 else f'The median salary is about {currency} {pay["median"]:,.0f} per year.'} "
