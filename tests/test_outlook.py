@@ -93,13 +93,15 @@ def test_junior_is_not_treated_as_senior_level(monkeypatch):
     )
     model.reset_counters()
 
-    postings = [dict(_POSTING, redirect_url=f"https://x.com/da-{i}") for i in range(5)]
+    # At or above 10 relevant postings so the thin-data override does not fire;
+    # this isolates the "junior is not senior-level" rule.
+    postings = [dict(_POSTING, redirect_url=f"https://x.com/da-{i}") for i in range(12)]
     state = {
         "request": {"role": "junior data analyst", "location": "bangalore",
                     "seniority": "junior"},
         "search_plan": {
             "country": "in", "query": "junior data analyst", "location": "bangalore",
-            "title_variants": ["junior data analyst"], "from_original_title": 5,
+            "title_variants": ["junior data analyst"], "from_original_title": 12,
             "from_broadened": 0, "adzuna_total_count": 500,
         },
         "relevant_postings": postings,
@@ -137,7 +139,9 @@ def test_hiring_outlook_uses_original_adzuna_total_count(monkeypatch):
     assert snap.values["search_plan"]["adzuna_total_count"] == 500
 
     ho = snap.values["brief"]["hiring_outlook"]
-    assert ho["label"] == "Competitive"             # 500 >= 200 -> high demand
-    assert ho["reason"] == (
-        "Adzuna total count 500 (high demand) — the role is not senior-level."
-    )
+    # 3 relevant postings < 10 -> thin data forces "Hard to fill" (new rule),
+    # but the reason must still cite the ORIGINAL Adzuna count (500), not the
+    # last retry's count (1).
+    assert ho["label"] == "Hard to fill"
+    assert "Too few relevant postings" in ho["reason"]
+    assert "Adzuna total count 500" in ho["reason"]

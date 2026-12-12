@@ -80,8 +80,12 @@ def test_three_searches_all_differ_for_data_analyst_bangalore(monkeypatch):
     # prompt 3 uses the widened (nationwide) location.
     fetch_prompts = [str(c) for c in holder["llm"].calls if isinstance(c, list)]
     assert len(fetch_prompts) == 3
-    assert "business analyst" in fetch_prompts[1] or "analytics" in fetch_prompts[1]
-    assert "jobs in , country in" in fetch_prompts[2] or "jobs in bangalore" in fetch_prompts[2]
+    # Retry 1: same title, whole country.
+    assert "data analyst" in fetch_prompts[1]
+    assert "jobs in , country in" in fetch_prompts[1]
+    # Retry 2: shorter/related title, whole country.
+    assert "business analyst" in fetch_prompts[2]
+    assert "jobs in , country in" in fetch_prompts[2]
     # retry_count reached 2; original request untouched (only the plan changes).
     assert snap.values.get("retry_count") == 2
     assert snap.values.get("search_broadened") is True

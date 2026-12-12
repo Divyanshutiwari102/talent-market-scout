@@ -265,6 +265,9 @@ def plan_search(state: ScoutState) -> ScoutState:
         "title_variants": [query],
         "max_pages": int(os.getenv("ADZUNA_MAX_PAGES", "1")),
         "broaden_stage": 0,  # 0 = initial; incremented by broaden_query
+        # Every (title, location) combo actually sent to Adzuna, so broadening
+        # never repeats an earlier search.
+        "searched_combos": [[query.lower(), location.lower()]],
     }
     return {"search_plan": plan}
 
@@ -290,7 +293,10 @@ def fetch_postings(state: ScoutState) -> ScoutState:
     plan = state.get("search_plan") or {}
     request = state.get("request") or {}
     query = (plan.get("query") or request.get("role") or "").strip().lower()
-    location = (plan.get("location") or request.get("location") or "").strip().lower()
+    # An explicitly empty plan location means "whole country"; only fall back to
+    # the request location when the plan has no location key at all.
+    location = plan.get("location", request.get("location") or "")
+    location = str(location).strip().lower()
     country = plan.get("country") or os.getenv("ADZUNA_COUNTRY", "us")
     run_notes = list(state.get("run_notes", []))
     fetch_error: str | None = None
@@ -420,6 +426,18 @@ def base_role(role: str) -> str:
     return _strips_seniority(role)
 
 
+def _shorten_title(title: str) -> str | None:
+    """Return a shorter form of a multi-word title by dropping the leading word.
+
+    'quantum computing engineer' -> 'computing engineer'. Returns None for
+    single-word titles that cannot be shortened.
+    """
+    words = [w for w in (title or "").split() if w.strip()]
+    if len(words) <= 1:
+        return None
+    return " ".join(words[1:])
+
+
 def _merge_variants(existing: list[str], *additions: str) -> list[str]:
     """Merge new title variants into the ones searched so far, deduped.
 
@@ -440,62 +458,101 @@ def _merge_variants(existing: list[str], *additions: str) -> list[str]:
 def broaden_query(state: ScoutState) -> ScoutState:
     """Broaden the search plan, not the original request.
 
-    Each retry sends a *different* search:
-      * stage 0 -> 1: drop seniority from the title; if the title has no
-        seniority, substitute the first related/generalized title.
-      * stage 1 -> 2: widen the location (city -> nationwide within the
-        country) and move to the next related title.
+    Every retry sends a *different* search — never the same title + location
+    twice:
 
-    ``retry_count`` is incremented here and only here. The original ``request``
-    is left untouched so the brief can report what was originally asked for.
+      * stage 0 -> 1 (retry 1): keep the title, widen the location to the
+        whole country.
+      * stage 1 -> 2 (retry 2): keep the whole country, switch to a shorter
+        or related title.
+
+    ``searched_combos`` tracks every (title, location) already sent to Adzuna
+    so a retry never repeats an earlier search. ``retry_count`` is incremented
+    here and only here. The original ``request`` is left untouched so the
+    brief can report what was originally asked for.
     """
     plan = dict(state.get("search_plan") or {})
     request = state.get("request") or {}
     request_role = (request.get("role") or "").strip()
     query = (plan.get("query") or "").strip()
-    # Related-title progression follows the role as originally asked for
-    # (request.role), falling back to the search-plan query.
-    role = request_role or query
-    location = (request.get("location") or plan.get("location") or "").strip()
-    stage = int(plan.get("broaden_stage", 0))
-    # Seniority lives in plan.query (merged there by plan_search); dropping it
-    # broadens to the base title.
     base = base_role(query)
-    related = _RELATED_TITLES.get(role, [])
+    location = (plan.get("location") or request.get("location") or "").strip()
+    stage = int(plan.get("broaden_stage", 0))
     run_notes = list(state.get("run_notes", []))
 
+    # Combos already sent to Adzuna: [[title, location], ...]
+    searched = [tuple(c) for c in (plan.get("searched_combos") or [])]
+
+    def _is_new(combo):
+        return combo not in searched
+
     if stage == 0:
-        # First broaden: drop seniority; if unchanged, use related titles.
-        # Accumulate variants: the original title stays matchable forever.
-        existing_variants = plan.get("title_variants") or []
-        if base != query:
-            plan["query"] = base
-            plan["title_variants"] = _merge_variants(existing_variants, base)
-            run_notes.append(
-                "Broadening dropped seniority from the search title "
-                f"('{query}' -> '{base}'); results may now include postings "
-                "below the requested seniority level."
+        # Retry 1: widen to the whole country. Drop seniority from the title if
+        # present (so "senior data analyst" -> "data analyst"); otherwise keep
+        # the title unchanged. Never repeat an earlier title + location combo.
+        new_query = base if base != query else query
+        new_location = ""
+        changed_title = new_query != query
+        changed_location = new_location != location
+        if _is_new((new_query, new_location)):
+            plan["query"] = new_query
+            plan["location"] = new_location
+            plan["title_variants"] = _merge_variants(
+                plan.get("title_variants") or [], new_query
             )
-        elif related:
-            plan["query"] = related[0]
-            plan["title_variants"] = _merge_variants(existing_variants, related[0])
+            bits = []
+            if changed_title:
+                bits.append(f"dropped seniority, title '{query}' -> '{new_query}'")
+            if changed_location:
+                bits.append(
+                    f"widened location from '{location or 'unspecified'}' "
+                    "to the whole country"
+                )
+            run_notes.append("Broadening (retry 1): " + " and ".join(bits) + ".")
         else:
-            plan["query"] = role
-            plan["title_variants"] = _merge_variants(existing_variants)
+            run_notes.append(
+                "Broadening (retry 1): title + whole country already searched; "
+                "no change made."
+            )
+        searched.append((new_query, new_location))
         plan["broaden_stage"] = 1
     else:
-        # Second broaden: wider location + next related title.
-        plan["location"] = ""  # nationwide within the chosen country
-        existing_variants = plan.get("title_variants") or []
-        if related and len(related) > 1:
-            plan["query"] = related[1]
-            plan["title_variants"] = _merge_variants(existing_variants, *related)
-        elif related:
-            plan["query"] = related[0]
-            plan["title_variants"] = _merge_variants(existing_variants, related[0])
+        # Retry 2: shorter or related title, whole country.
+        new_location = ""
+        new_query = query
+        changed = False
+        related = _RELATED_TITLES.get(request_role or query, [])
+        for cand in related:
+            if cand.lower() != query.lower() and _is_new((cand, new_location)):
+                new_query = cand
+                changed = True
+                break
+        if not changed:
+            shorter = _shorten_title(query)
+            if shorter and shorter.lower() != query.lower() and _is_new(
+                (shorter, new_location)
+            ):
+                new_query = shorter
+                changed = True
+        if changed:
+            plan["query"] = new_query
+            plan["location"] = new_location
+            plan["title_variants"] = _merge_variants(
+                plan.get("title_variants") or [], new_query
+            )
+            run_notes.append(
+                "Broadening (retry 2): tried a related/shorter title "
+                f"'{new_query}' (was '{query}'), location stays the whole country."
+            )
         else:
-            plan["title_variants"] = _merge_variants(existing_variants)
+            run_notes.append(
+                "Broadening (retry 2): no different title or whole-country "
+                "combo left to try; keeping the current plan."
+            )
+        searched.append((new_query, new_location))
         plan["broaden_stage"] = 2
+
+    plan["searched_combos"] = [list(c) for c in searched]
 
     return {
         "search_plan": plan,
@@ -675,14 +732,21 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     skewed_employer = employers[0]["employer"] if skewed else None
 
     # Skills: LLM extracts per batch; Python merges variants, counts once/posting.
-    skills_llm = model.get_llm(structured=BatchSkills)
-    per_posting_skills = _extract_skills(relevant, skills_llm, run_notes)
-    skills = analysis.merge_skills(per_posting_skills)
-    if not skills and n_relevant:
+    # With no postings there is nothing to extract — skip the model entirely.
+    if n_relevant > 0:
+        skills_llm = model.get_llm(structured=BatchSkills)
+        per_posting_skills = _extract_skills(relevant, skills_llm, run_notes)
+        skills = analysis.merge_skills(per_posting_skills)
+        if not skills:
+            run_notes.append(
+                "Assumption: no skills were extracted from the description snippets "
+                "(skills extraction returned nothing for every posting); the skills "
+                "section is left empty in the brief - not a market signal."
+            )
+    else:
+        skills = {}
         run_notes.append(
-            "Assumption: no skills were extracted from the description snippets "
-            "(skills extraction returned nothing for every posting); the skills "
-            "section is left empty in the brief - not a market signal."
+            "Assumption: no postings were found, so no skills were extracted."
         )
     # Recommend only skills found in at least 3 postings.
     top_skills = [skill for skill, count in skills.items() if count >= 3][:10]
@@ -717,6 +781,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # Hiring outlook — hard-coded in Python; two signals only.
     adzuna_total = int(plan.get("adzuna_total_count") or 0)
     high_demand = adzuna_total >= 200
+    demand_word = "high" if high_demand else "moderate"
 
     role_text = (
         f"{(request.get('role') or '')} {(plan.get('query') or '')} "
@@ -728,19 +793,31 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         any(tok in role_text for tok in SENIOR_LEVEL)
         or seniority.lower() in SENIOR_LEVEL
     )
-    if high_demand and specialised:
+    base_reason = (
+        f"Adzuna total count {adzuna_total} "
+        f"({demand_word} demand) — "
+        f"the role {'is' if specialised else 'is not'} senior-level."
+    )
+    # Too few postings to judge the market: never "Favourable".
+    if n_relevant < 10:
         outlook = "Hard to fill"
+        outlook_reason = (
+            f"Too few relevant postings ({n_relevant}) to judge the market "
+            f"reliably (Adzuna total count {adzuna_total}); "
+            f"treat as hard to fill."
+        )
+    elif high_demand and specialised:
+        outlook = "Hard to fill"
+        outlook_reason = base_reason
     elif high_demand:
         outlook = "Competitive"
+        outlook_reason = base_reason
     elif specialised:
         outlook = "Competitive"
+        outlook_reason = base_reason
     else:
         outlook = "Favourable"
-    outlook_reason = (
-        f"Adzuna total count {adzuna_total} "
-        f"({'high' if high_demand else 'moderate'} demand) — "
-        f"the role {'is senior-level' if specialised else 'is not senior-level'}."
-    )
+        outlook_reason = base_reason
 
     # Python-computed sentence that must appear in the summary in BOTH the
     # template and the LLM path. Y = Adzuna total count of the original search.
@@ -819,68 +896,80 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     )
     summary = template_summary
     insight_texts: list[tuple[str, str]] = []
-    try:
-        narrative_llm = model.get_llm(structured=NarrativeOut)
-        top_skills_str = ", ".join(top_skills[:10]) or "none extracted"
-        assumptions = "; ".join(run_notes[-6:]) or "none noted"
-        prompt = (
-            "You write the narrative of a talent-market brief for a recruiter "
-            "to share with a client.\n\n"
-            "STRICT RULE: every number below was pre-computed in Python. Use "
-            "them exactly as stated. Do NOT invent any number, posting count, "
-            "salary, employer, skill, or percentage. Never state posting counts "
-            "or totals (e.g. 'X of Y postings', 'N postings fetched') — Python "
-            "inserts the 'Analysed X ...' sentence itself. If a fact is "
-            "unavailable, "
-            'write "not available".\n\n'
-            "Every insight is about job postings and the hiring market — "
-            "never about individual candidates.\n\n"
-            "Computed facts:\n"
-            f"- Role: {request.get('role') or 'not specified'}; "
-            f"location: {request.get('location') or 'not specified'}\n"
-            f"- Relevant postings: {n_relevant} of {len(postings)} fetched "
-            f"({n_original} from the original title search, {n_broadened} added "
-            f"by broadened retries).\n"
-            f"- Recency: {recency}% posted within the last 14 days.\n"
-            f"- Top employers: {employers}\n"
-            f"- Adzuna total count of the original search: {adzuna_total}.\n"
-            f"- Pay (annual, {currency}): median {format_money(pay['median'], currency)}, middle 50% "
-            f"[{format_money(pay['middle_50'][0], currency)}, {format_money(pay['middle_50'][1], currency)}], "
-            f"{pay['disclosing_pct']}% of postings disclose actual pay "
-            f"(predicted salaries excluded).\n"
-            f"- Skills (counted once per posting, variants merged, from Adzuna "
-            f"description snippets only → undercounts the real market): "
-            f"{top_skills_str}\n"
-            f"- Hiring outlook: {outlook} — {outlook_reason}\n"
-            f"- Assumptions noted this run: {assumptions}\n\n"
-            "Write:\n"
-            "1. \"summary\": 2-3 sentences a recruiter can forward to a client.\n"
-            "2. \"insights\": exactly 4, in this order — (1) demand: how hard or "
-            "fast to hire; (2) pay: what salary to budget; (3) skills: what to "
-            "source and screen for; (4) recency: how fresh the market is. One "
-            "actionable sentence per insight telling the recruiter what to DO.\n\n"
-            "Posting counts and confidence levels are set by Python — write only "
-            "title and text for each insight. Demand and recency insight text "
-            "are set by Python — write only title and text for pay and skills."
-        )
-        out = narrative_llm.invoke(prompt)
-        llm_summary = (out.summary or "").strip()
-        if llm_summary:
-            # Python guarantees the analysed-postings sentence is present even
-            # when the LLM supplies the summary wording.
-            if analysed_sentence not in llm_summary:
-                summary = llm_summary + " " + analysed_sentence
+    # With no postings, skip the narrative model entirely and write a plain
+    # Python summary; no salary or skill advice is given.
+    if n_relevant > 0:
+        try:
+            narrative_llm = model.get_llm(structured=NarrativeOut)
+            top_skills_str = ", ".join(top_skills[:10]) or "none extracted"
+            assumptions = "; ".join(run_notes[-6:]) or "none noted"
+            prompt = (
+                "You write the narrative of a talent-market brief for a recruiter "
+                "to share with a client.\n\n"
+                "STRICT RULE: every number below was pre-computed in Python. Use "
+                "them exactly as stated. Do NOT invent any number, posting count, "
+                "salary, employer, skill, or percentage. Never state posting counts "
+                "or totals (e.g. 'X of Y postings', 'N postings fetched') — Python "
+                "inserts the 'Analysed X ...' sentence itself. If a fact is "
+                "unavailable, "
+                'write "not available".\n\n'
+                "Every insight is about job postings and the hiring market — "
+                "never about individual candidates.\n\n"
+                "Computed facts:\n"
+                f"- Role: {request.get('role') or 'not specified'}; "
+                f"location: {request.get('location') or 'not specified'}\n"
+                f"- Relevant postings: {n_relevant} of {len(postings)} fetched "
+                f"({n_original} from the original title search, {n_broadened} added "
+                f"by broadened retries).\n"
+                f"- Recency: {recency}% posted within the last 14 days.\n"
+                f"- Top employers: {employers}\n"
+                f"- Adzuna total count of the original search: {adzuna_total}.\n"
+                f"- Pay (annual, {currency}): median {format_money(pay['median'], currency)}, middle 50% "
+                f"[{format_money(pay['middle_50'][0], currency)}, {format_money(pay['middle_50'][1], currency)}], "
+                f"{pay['disclosing_pct']}% of postings disclose actual pay "
+                f"(predicted salaries excluded).\n"
+                f"- Skills (counted once per posting, variants merged, from Adzuna "
+                f"description snippets only → undercounts the real market): "
+                f"{top_skills_str}\n"
+                f"- Hiring outlook: {outlook} — {outlook_reason}\n"
+                f"- Assumptions noted this run: {assumptions}\n\n"
+                "Write:\n"
+                "1. \"summary\": 2-3 sentences a recruiter can forward to a client.\n"
+                "2. \"insights\": exactly 4, in this order — (1) demand: how hard or "
+                "fast to hire; (2) pay: what salary to budget; (3) skills: what to "
+                "source and screen for; (4) recency: how fresh the market is. One "
+                "actionable sentence per insight telling the recruiter what to DO.\n\n"
+                "Posting counts and confidence levels are set by Python — write only "
+                "title and text for each insight. Demand and recency insight text "
+                "are set by Python — write only title and text for pay and skills."
+            )
+            out = narrative_llm.invoke(prompt)
+            llm_summary = (out.summary or "").strip()
+            if llm_summary:
+                # Python guarantees the analysed-postings sentence is present even
+                # when the LLM supplies the summary wording.
+                if analysed_sentence not in llm_summary:
+                    summary = llm_summary + " " + analysed_sentence
+                else:
+                    summary = llm_summary
             else:
-                summary = llm_summary
-        else:
-            summary = template_summary
-        insight_texts = [
-            (it.title or "", it.text or "") for it in (out.insights or [])[:4]
-        ]
-    except Exception as exc:  # narrative call failed — template takes over, noted
-        run_notes.append(
-            f"The AI summary call failed ({exc}), so this brief uses the "
-            f"template summary instead."
+                summary = template_summary
+            insight_texts = [
+                (it.title or "", it.text or "") for it in (out.insights or [])[:4]
+            ]
+        except Exception as exc:  # narrative call failed — template takes over, noted
+            run_notes.append(
+                f"The AI summary call failed ({exc}), so this brief uses the "
+                f"template summary instead."
+            )
+    else:
+        summary = (
+            f"No postings were found for '{request.get('role') or 'the role'}' "
+            f"in '{location_str}'. Adzuna returned {adzuna_total} total "
+            f"result(s) for the original search; after {retry_count} "
+            f"broadened search(es) there are still no relevant postings. "
+            f"Try a broader role title, a different location, or relax the "
+            f"seniority filter."
         )
 
     # Python guarantees the skewness callout in the summary in BOTH the

@@ -91,8 +91,11 @@ def test_retries_add_and_dedupe_brief_reports_original_vs_broadened(monkeypatch)
     brief = snap.values.get("brief")
     assert brief is not None
     assert brief["demand"]["from_original_title"] == 1
-    assert brief["demand"]["from_broadened"] == 2
-    assert brief["demand"]["relevant_postings"] == 3
+    assert brief["demand"]["from_broadened"] == 1
+    # Relevant postings: Data Analyst matches the original title variant; Business
+    # Analyst matches the broadened retry-2 variant; Analytics Manager matches
+    # neither.
+    assert brief["demand"]["relevant_postings"] == 2
 
     # Original request untouched; coverage note since < 10 relevant.
     assert snap.values.get("request", {}).get("role") == "data analyst"
