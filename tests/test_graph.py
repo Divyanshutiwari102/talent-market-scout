@@ -108,3 +108,28 @@ def test_ambiguous_pauses_and_resumes_without_reasking(monkeypatch):
     # fetch_postings ran after resume -> postings present
     postings = snap2.values.get("postings", [])
     assert len(postings) == 1
+
+
+def test_fewer_than_10_relevant_broadens_twice_then_continues(monkeypatch):
+    """<10 relevant -> broaden -> fetch -> broaden -> fetch -> analyze.
+
+    Exactly 3 searches at most, then a coverage note; the original request is
+    left untouched by broadening (only the search plan changes).
+    """
+    _patch(monkeypatch, mode="clear")
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "t-coverage"}}
+    state = {"request": {"raw": "Data Analyst, Bangalore"}, "run_notes": []}
+    model.reset_counters()
+    graph.invoke(state, config)
+    snap = graph.get_state(config)
+    assert snap.next == ()
+    # Exactly 3 searches: initial + 2 broaden retries.
+    assert model.ADZUNA_TOOL_CALLS == 3
+    assert snap.values.get("retry_count") == 2
+    assert snap.values.get("search_broadened") is True
+    # Broadening changed the search plan, not the original request.
+    assert snap.values.get("request", {}).get("role") == "data analyst"
+    # A coverage note is visible in run notes / state.
+    notes = " ".join(snap.values.get("run_notes", []))
+    assert "Coverage note" in notes or bool(snap.values.get("coverage_note"))

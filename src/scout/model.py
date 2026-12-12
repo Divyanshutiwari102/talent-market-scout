@@ -48,7 +48,12 @@ def get_llm(
     LangChain tools and/or requests Pydantic structured output (json_schema).
     Returns a counting wrapper around the runnable.
     """
-    model_name = os.getenv("GEMINI_MODEL", "gemini-1.5-flash")
+    model_name = os.getenv("GEMINI_MODEL")
+    if not model_name:
+        raise RuntimeError(
+            "GEMINI_MODEL is not set in .env — set it (e.g. GEMINI_MODEL=gemini-2.5-flash) "
+            "and retry. No fallback model is used."
+        )
     llm = ChatGoogleGenerativeAI(model=model_name)
     if tools:
         llm = llm.bind_tools(tools)

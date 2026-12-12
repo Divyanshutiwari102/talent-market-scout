@@ -20,8 +20,8 @@ from .graph import build_graph
 
 
 def _require_keys() -> None:
-    missing = [k for k in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "GOOGLE_API_KEY")
-               if not os.getenv(k)]
+    missing = [k for k in ("ADZUNA_APP_ID", "ADZUNA_APP_KEY", "GOOGLE_API_KEY",
+                           "GEMINI_MODEL") if not os.getenv(k)]
     if missing:
         sys.stderr.write(
             "Error: set these in .env before running: " + ", ".join(missing) + "\n"
@@ -65,11 +65,13 @@ def main() -> None:
             sys.stderr.write("Graph paused but no clarifying questions found.\n")
             sys.exit(1)
         # Paused at ask_user — print questions and read answers.
+        # Each question gets its own line; answers are never split on commas.
         print("\n--- Clarification needed ---")
         for i, q in enumerate(questions, 1):
             print(f"  {i}. {q}")
-        answers_raw = input("\nYour answers (comma-separated): ").strip()
-        answers = [a.strip() for a in answers_raw.split(",") if a.strip()]
+        answers = []
+        for i in range(1, len(questions) + 1):
+            answers.append(input(f"  Your answer to Q{i}: ").strip())
         print("--- Resuming with your answers ---\n")
         state = Command(resume=answers)
         continue

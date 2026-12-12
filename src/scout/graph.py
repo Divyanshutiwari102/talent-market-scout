@@ -16,6 +16,21 @@ def route_after_parse(state: ScoutState) -> str:
     return "plan_search"
 
 
+def route_after_fetch(state: ScoutState) -> str:
+    """Conditional edge #2: enough postings, or broaden and refetch.
+
+    Fewer than 10 relevant postings and under 2 broaden retries -> broaden_query
+    -> fetch_postings. Once retry_count reaches 2, continue to analyze_postings
+    and say so in the brief's coverage note.
+    """
+    relevant = state.get("relevant_postings") or []
+    if len(relevant) >= 10:
+        return "analyze_postings"
+    if int(state.get("retry_count", 0)) < 2:
+        return "broaden_query"
+    return "analyze_postings"
+
+
 def build_graph():
     """Build and compile the scout graph with MemorySaver."""
     builder = StateGraph(ScoutState)
@@ -24,6 +39,9 @@ def build_graph():
     builder.add_node("apply_answers", nodes.apply_answers)
     builder.add_node("plan_search", nodes.plan_search)
     builder.add_node("fetch_postings", nodes.fetch_postings)
+    builder.add_node("filter_relevant", nodes.filter_relevant)
+    builder.add_node("broaden_query", nodes.broaden_query)
+    builder.add_node("analyze_postings", nodes.analyze_postings)
 
     builder.set_entry_point("parse_request")
     builder.add_conditional_edges(
@@ -34,6 +52,13 @@ def build_graph():
     builder.add_edge("ask_user", "apply_answers")
     builder.add_edge("apply_answers", "plan_search")
     builder.add_edge("plan_search", "fetch_postings")
-    builder.add_edge("fetch_postings", END)
+    builder.add_edge("fetch_postings", "filter_relevant")
+    builder.add_conditional_edges(
+        "filter_relevant",
+        route_after_fetch,
+        {"broaden_query": "broaden_query", "analyze_postings": "analyze_postings"},
+    )
+    builder.add_edge("broaden_query", "fetch_postings")
+    builder.add_edge("analyze_postings", END)
 
     return builder.compile(checkpointer=MemorySaver())
