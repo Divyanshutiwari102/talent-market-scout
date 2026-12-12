@@ -12,6 +12,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import interrupt
 
 from . import model, tools, analysis
+from .analysis import COUNTRY_CURRENCY
 from .state import (
     ParseRequestOut,
     ClarifyingQuestion,
@@ -23,16 +24,13 @@ from .state import (
     Insight,
     Recommendations,
     HiringOutlook,
+    NarrativeOut,
 )
 
 _VAGUE_ANSWERS = {"any", "not sure", "unsure", "idk", "whatever", "anything", "none", "-", ""}
 
 # Seniority tokens dropped when broadening a job title.
 _SENIORITY_WORDS = {"senior", "lead", "junior", "jr", "jr.", "staff", "principal"}
-
-# Country -> currency is an assumption (Adzuna docs don't confirm per-country
-# currency); noted in run notes wherever it is used.
-_COUNTRY_CURRENCY = {"us": "USD", "in": "INR", "gb": "GBP"}
 
 # Related/generalized titles used on the first broaden retry (drop seniority,
 # then related titles). Kept small and deterministic.
@@ -219,6 +217,13 @@ def fetch_postings(state: ScoutState) -> ScoutState:
     Query/location are taken from the (possibly broadened) search plan, so the
     LLM really receives the broadened plan on retries. Never sends
     salary_period/include_salary_details.
+
+    Postings ACCUMULATE across fetches instead of replacing earlier ones: the
+    postings already in state are kept, newly fetched ones are appended, and
+    the combined list is deduplicated (by redirect_url, then title+company+
+    location). Every posting fetched while the plan is broadened is flagged so
+    the brief can say how many postings came from the original title vs.
+    broadened searches.
     """
     plan = state.get("search_plan") or {}
     request = state.get("request") or {}
@@ -227,20 +232,28 @@ def fetch_postings(state: ScoutState) -> ScoutState:
     country = plan.get("country") or os.getenv("ADZUNA_COUNTRY", "us")
     run_notes = list(state.get("run_notes", []))
     fetch_error: str | None = None
-    postings: list[dict[str, Any]] = []
+    existing = list(state.get("postings") or [])
+    new_postings: list[dict[str, Any]] = []
 
     if not query:
         fetch_error = "Blank role after assumptions; skipping fetch."
         run_notes.append(fetch_error)
-        return {"postings": [], "fetch_error": fetch_error, "run_notes": run_notes}
+        return {
+            "postings": existing,
+            "from_original_title": sum(1 for p in existing if not p.get("_broadened")),
+            "from_broadened": sum(1 for p in existing if p.get("_broadened")),
+            "fetch_error": fetch_error,
+            "run_notes": run_notes,
+        }
 
     run_notes.append(
         f"Adzuna search sent: country={country}, title={query!r}, location={location!r}"
+        + (" (broadened retry)" if int(plan.get("broaden_stage", 0)) > 0 else "")
     )
     llm = model.get_llm(tools=[tools.adzuna_search])
     pages_fetched = 0
     adzuna_count = 0
-    dedupe_total = 0
+    broadened = int(plan.get("broaden_stage", 0)) > 0
     try:
         result = llm.invoke([
             HumanMessage(
@@ -265,24 +278,38 @@ def fetch_postings(state: ScoutState) -> ScoutState:
             args["location"] = location
             args["country"] = country
             tool_out = tools.adzuna_search.invoke(args)
-            postings.extend(tool_out.get("results", []) or [])
+            fetched = tool_out.get("results", []) or []
+            for p in fetched:  # flag the source before dedupe (first fetch wins)
+                p["_broadened"] = bool(broadened)
+            new_postings.extend(fetched)
             pages_fetched += int(tool_out.get("pages_fetched", 0) or 0)
             adzuna_count = int(tool_out.get("count", 0) or 0)
-            dedupe_total += int(tool_out.get("after_dedupe", 0) or 0)
     except Exception as exc:  # Adzuna/Gemini error — record, never crash
         fetch_error = str(exc)
         run_notes.append(f"fetch_postings error: {fetch_error}")
 
-    deduped = tools._dedupe(postings)
-    updated_plan = {**plan, "adzuna_total_count": adzuna_count}
+    combined = existing + new_postings
+    deduped = tools._dedupe(combined)
+    n_original = sum(1 for p in deduped if not p.get("_broadened"))
+    n_broadened = sum(1 for p in deduped if p.get("_broadened"))
+    updated_plan = {
+        **plan,
+        "adzuna_total_count": adzuna_count,
+        "from_original_title": n_original,
+        "from_broadened": n_broadened,
+    }
     return {
         "postings": deduped,
+        "from_original_title": n_original,
+        "from_broadened": n_broadened,
         "search_plan": updated_plan,
         "fetch_error": fetch_error,
         "run_notes": run_notes + (
-            [f"Adzuna returned {dedupe_total} deduped posting(s) across "
-             f"{pages_fetched} page(s) (Adzuna total count {adzuna_count})."]
-            if pages_fetched else []
+            [f"Adzuna returned {len(new_postings)} new posting(s) across "
+             f"{pages_fetched} page(s); "
+             f"{len(deduped)} unique deduped in total (Adzuna total count "
+             f"{adzuna_count})."]
+            if pages_fetched or new_postings else []
         ),
     }
 
@@ -456,8 +483,11 @@ def _confidence_skills(n_relevant: int, top3_share: float) -> str:
 
 def analyze_postings(state: ScoutState) -> ScoutState:
     """Compute the Pydantic brief from the relevant postings — all numbers in
-    Python. The LLM only extracts skills per batch and (via structured output)
-    the skills schema; narrative summary is computed here deterministically.
+    Python. The LLM only extracts skills per batch and makes ONE structured
+    call (NarrativeOut) for the summary + 3-4 insights: Python passes all
+    numbers as facts, the model writes only narrative title/text, and Python
+    sets confidence + posting_count on every insight. If that call fails, the
+    Python template is used instead and the failure is noted in run notes.
 
     Sets `coverage_note` when continuing with fewer than 10 relevant postings
     after the max two broaden retries.
@@ -468,7 +498,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     plan = state.get("search_plan") or {}
     request = state.get("request") or {}
     country = str(plan.get("country") or os.getenv("ADZUNA_COUNTRY", "us")).lower()
-    currency = _COUNTRY_CURRENCY.get(country, f"{country.upper()} (assumption)")
+    currency = analysis.currency_for(country)
     retry_count = int(state.get("retry_count", 0))
 
     n_relevant = len(relevant)
@@ -482,20 +512,33 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     else:
         coverage_note = ""
 
+    n_original = int(state.get("from_original_title", 0))
+    n_broadened = int(state.get("from_broadened", 0))
+    run_notes.append(
+        f"Postings analysed: {n_relevant} relevant postings — {n_original} from "
+        f"the original title search and {n_broadened} added by broadened searches."
+    )
+
     # Pay statistics — actual (non-predicted) salaries only, computed in Python.
-    pay = analysis.pay_stats(relevant)
+    pay = analysis.pay_stats(relevant, country=country)
+    currency = pay["currency"]
     for assumption in pay.get("assumptions", []):
         run_notes.append(f"Assumption: {assumption}.")
+    if pay.get("excluded_low_count"):
+        run_notes.append(
+            f"Assumption: {pay['excluded_low_count']} posting(s) below the "
+            f"{country} floor of {pay['floor']:,.0f} {currency}/year were "
+            f"excluded from pay statistics (Adzuna salaries are treated as "
+            f"annual — a currency-blind hourly/monthly guess is never made)."
+        )
     run_notes.append(
         "Assumption: skills counted from Adzuna description snippets only; "
         "counts undercount the real market."
     )
-    currency_note = _COUNTRY_CURRENCY.get(country)
-    if currency_note:
-        run_notes.append(
-            f"Assumption: one country = one currency ({country} -> {currency}); "
-            f"not verified against Adzuna docs."
-        )
+    run_notes.append(
+        f"Assumption: one country = one currency ({country} -> {currency}); "
+        f"not verified against Adzuna docs."
+    )
 
     # Demand / recency / employers.
     recency = analysis.recency_pct(relevant)
@@ -512,11 +555,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         top3_share = sum(list(skills.values())[:3]) / n_relevant
 
     # Confidence levels (Python thresholds from PLAN.md).
-    # Recompute disclosing count (pay_stats only exposes the rate, not the count).
-    disclosing = sum(
-        1 for p in relevant if tools._has_actual_salary(p)
-        and analysis.salary_midpoint(p.get("salary_min"), p.get("salary_max")) is not None
-    )
+    disclosing = pay["disclosing"]
     salaries_mid = [
         analysis.salary_midpoint(p.get("salary_min"), p.get("salary_max"))
         for p in relevant
@@ -526,36 +565,6 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     spread_ratio = None
     if salaries_mid:
         spread_ratio = max(salaries_mid) / min(salaries_mid) if min(salaries_mid) else None
-
-    insights = [
-        Insight(
-            title="Demand volume",
-            text=(f"{n_relevant} relevant posting(s) found across "
-                  f"{n_employers} distinct employer(s)."),
-            confidence=_confidence_demand(n_relevant, n_employers),
-            posting_count=n_relevant,
-        ),
-        Insight(
-            title="Pay disclosure",
-            text=(f"{disclosing} of {n_relevant} relevant posting(s) disclose "
-                  f"actual pay ({pay['disclosing_pct']}%)."),
-            confidence=_confidence_pay(disclosing, n_relevant, spread_ratio),
-            posting_count=disclosing,
-        ),
-        Insight(
-            title="Skills signal",
-            text=(f"{len(skills)} distinct skill(s) identified across postings; "
-                  f"counted once per posting, spelling variants merged."),
-            confidence=_confidence_skills(n_relevant, top3_share),
-            posting_count=n_relevant,
-        ),
-        Insight(
-            title="Recency",
-            text=f"{recency}% of relevant postings were posted within the last 14 days.",
-            confidence=_confidence_demand(n_relevant, n_employers),
-            posting_count=n_relevant,
-        ),
-    ]
 
     # Hiring outlook — hard-coded in Python; two signals only.
     adzuna_total = int(plan.get("adzuna_total_count") or 0)
@@ -580,6 +589,41 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         f"(senior/lead tokens)."
     )
 
+    # Insight specifications: Python template text + Python confidence +
+    # Python posting count. One Gemini call (below) may override title/text
+    # but never confidence or posting count, and never invents a number.
+    insight_specs = [
+        (
+            "Demand volume",
+            f"{n_relevant} relevant posting(s) across {n_employers} distinct "
+            f"employer(s) — "
+            f"{'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}",
+            _confidence_demand(n_relevant, n_employers),
+            n_relevant,
+        ),
+        (
+            "Pay disclosure",
+            f"{disclosing} of {n_relevant} relevant posting(s) disclose actual pay ({pay['disclosing_pct']}%) — "
+            f"{'budget around the median band above.' if disclosing >= 5 else 'treat any band as indicative: few postings disclose pay.'}",
+            _confidence_pay(disclosing, n_relevant, spread_ratio),
+            disclosing,
+        ),
+        (
+            "Skills signal",
+            f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — "
+            f"screen for {', '.join(top_skills[:5]) or 'no skills extracted from the description snippets'}.",
+            _confidence_skills(n_relevant, top3_share),
+            n_relevant,
+        ),
+        (
+            "Recency",
+            f"{recency}% of relevant postings were posted within the last 14 days — "
+            f"{'a fresh market: expect listings to move fast.' if recency >= 50 else 'a stale market: many listings are old.'}",
+            _confidence_demand(n_relevant, n_employers),
+            n_relevant,
+        ),
+    ]
+
     # Recommendations (computed in Python).
     job_title = (request.get("role") or plan.get("query") or "the role").title()
     if pay["median"] is not None:
@@ -593,13 +637,77 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     else:
         salary_band = f"{currency}: no reliable pay data (too few postings disclosing actual salary)."
 
-    # Summary (2-3 sentences), computed in Python.
-    summary = (
+    # --- Fix #4: ONE Gemini call writes the summary + 3-4 insights. --------
+    # Python passes every number as a fact; the model must not invent any.
+    # Python sets confidence and posting_count on every insight.
+    template_summary = (
         f"The market for {job_title} in {request.get('location') or location} "
-        f"shows {n_relevant} relevant posting(s) out of {len(postings)} fetched. "
+        f"shows {n_relevant} relevant posting(s) out of {len(postings)} fetched "
+        f"({n_original} from the original title, {n_broadened} from broadened searches). "
         f"{'Pay data is limited.' if disclosing < 5 else f'The median salary is about {currency} {pay["median"]:,.0f} per year.'} "
         f"Hiring outlook: {outlook}."
     )
+    summary = template_summary
+    insight_texts: list[tuple[str, str]] = []
+    try:
+        narrative_llm = model.get_llm(structured=NarrativeOut)
+        top_skills_str = ", ".join(top_skills[:10]) or "none extracted"
+        assumptions = "; ".join(run_notes[-6:]) or "none noted"
+        prompt = (
+            "You write the narrative of a talent-market brief for a recruiter "
+            "to share with a client.\n\n"
+            "STRICT RULE: every number below was pre-computed in Python. Use "
+            "them exactly as stated. Do NOT invent any number, posting count, "
+            "salary, employer, skill, or percentage. If a fact is unavailable, "
+            'write "not available".\n\n'
+            "Computed facts:\n"
+            f"- Role: {request.get('role') or 'not specified'}; "
+            f"location: {request.get('location') or 'not specified'}\n"
+            f"- Relevant postings: {n_relevant} of {len(postings)} fetched "
+            f"({n_original} from the original title search, {n_broadened} added "
+            f"by broadened retries).\n"
+            f"- Recency: {recency}% posted within the last 14 days.\n"
+            f"- Top employers: {employers}\n"
+            f"- Pay (annual, {currency}): median {pay['median']}, middle 50% "
+            f"[{pay['middle_50'][0]}, {pay['middle_50'][1]}], "
+            f"{pay['disclosing_pct']}% of postings disclose actual pay "
+            f"(predicted salaries excluded).\n"
+            f"- Skills (counted once per posting, variants merged, from Adzuna "
+            f"description snippets only → undercounts the real market): "
+            f"{top_skills_str}\n"
+            f"- Hiring outlook: {outlook} — {outlook_reason}\n"
+            f"- Assumptions noted this run: {assumptions}\n\n"
+            "Write:\n"
+            "1. \"summary\": 2-3 sentences a recruiter can forward to a client.\n"
+            "2. \"insights\": exactly 4, in this order — (1) demand: how hard or "
+            "fast to hire; (2) pay: what salary to budget; (3) skills: what to "
+            "source and screen for; (4) recency: how fresh the market is. One "
+            "actionable sentence per insight telling the recruiter what to DO.\n\n"
+            "Posting counts and confidence levels are set by Python — write only "
+            "title and text for each insight."
+        )
+        out = narrative_llm.invoke(prompt)
+        summary = (out.summary or "").strip() or template_summary
+        insight_texts = [
+            (it.title or "", it.text or "") for it in (out.insights or [])[:4]
+        ]
+    except Exception as exc:  # narrative call failed — template takes over, noted
+        run_notes.append(
+            f"Assumption: Gemini narrative call failed ({exc}); using the "
+            f"Python summary/insights template instead."
+        )
+
+    # Assemble insights: LLM title/text where provided; confidence + posting
+    # count always come from Python (never from the LLM).
+    insights = []
+    for i, (title, ttext, conf, count) in enumerate(insight_specs):
+        ttl, text = title, ttext
+        if i < len(insight_texts):
+            if insight_texts[i][0]:
+                ttl = insight_texts[i][0]
+            if insight_texts[i][1]:
+                text = insight_texts[i][1]
+        insights.append(Insight(title=ttl, text=text, confidence=conf, posting_count=count))
 
     brief = Brief(
         summary=summary,
@@ -607,6 +715,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         demand=Demand(
             relevant_postings=n_relevant,
             fetched_total=len(postings),
+            from_original_title=n_original,
+            from_broadened=n_broadened,
             recency_pct=recency,
             top_employers=employers,
         ),
@@ -657,6 +767,8 @@ def _brief_markdown(brief: dict[str, Any]) -> str:
     lines.append("- Top employers: " + ", ".join(
         f"{e.get('employer')} ({e.get('count')})" for e in (d.get("top_employers") or [])
     ) or "none")
+    lines.append(f"- From original title: {d.get('from_original_title', 0)}")
+    lines.append(f"- From broadened searches: {d.get('from_broadened', 0)}")
     lines.append("\n## Pay\n")
     pay = brief.get("pay", {}) or {}
     lines.append(f"- Median: {pay.get('median')}")

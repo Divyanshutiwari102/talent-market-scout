@@ -14,28 +14,34 @@ import math
 from . import tools
 
 
-# Salary band thresholds (heuristic, stated as assumption in run notes).
-HOURLY_TOP = 100.0      # below -> treated as an hourly rate
-MONTHLY_TOP = 10000.0   # below -> treated as a monthly rate
-HOURS_PER_YEAR = 40 * 52  # 2080
+# Assumed currency per country (Adzuna docs don't confirm per-country
+# currency; one country = one currency is an assumption, stated in run notes).
+COUNTRY_CURRENCY: dict[str, str] = {"us": "USD", "in": "INR", "gb": "GBP"}
 
 
-def normalize_salary(
-    salary_min: Any, salary_max: Any
-) -> tuple[float | None, float | None, str | None]:
-    """Normalize salary bounds to annual, treating 0 as missing.
+def currency_for(country: str) -> str:
+    return COUNTRY_CURRENCY.get(str(country).lower(), f"{str(country).upper()} (assumption)")
 
-    Returns ``(min, max, assumption)`` where ``assumption`` is a short
-    human-readable string when an hourly/monthly assumption was applied,
-    else ``None``.
 
-    Rules (all stated assumptions):
-      * salary == 0 or missing -> treated as missing (None)
-      * max value < 100        -> hourly rate, annualized at 40 h/week x 52 wk
-      * 100 <= max < 10000     -> monthly rate, annualized x 12
-      * otherwise              -> assumed annual (no assumption)
+# Per-country "implausibly low" annual floors (assumptions, stated in run
+# notes). Adzuna salaries are treated as ANNUAL — no hourly/monthly guessing
+# from currency-blind limits. A full-time salary below its country's floor is
+# excluded from pay statistics and counted instead ("excluded_low_count").
+COUNTRY_FLOOR: dict[str, float] = {
+    "us": 20_000.0,   # USD per year (assumption)
+    "in": 240_000.0,  # INR per year (assumption)
+    "gb": 20_000.0,   # GBP per year (assumption)
+}
+DEFAULT_FLOOR = 20_000.0
+
+
+def salary_midpoint(salary_min: Any, salary_max: Any) -> float | None:
+    """Midpoint of salary bounds, treated as annual and used raw.
+
+    Either bound alone is used as-is; 0 or missing is treated as None.
+    No hourly/monthly annualization is ever applied (currency-blind limits
+    cannot be trusted).
     """
-    assumption = None
 
     def clean(v: Any) -> float | None:
         try:
@@ -46,31 +52,12 @@ def normalize_salary(
 
     mn, mx = clean(salary_min), clean(salary_max)
     if mn is None and mx is None:
-        return None, None, None
-
-    top = max(v for v in (mn, mx) if v is not None)
-    if top < HOURLY_TOP:
-        factor = HOURS_PER_YEAR
-        assumption = "salary treated as hourly and annualized at 40 h/week x 52 weeks"
-    elif top < MONTHLY_TOP:
-        factor = 12.0
-        assumption = "salary treated as monthly and annualized x 12"
-    else:
-        factor = 1.0
-        assumption = None  # annual; nothing to state
-
-    def scale(v: float | None) -> float | None:
-        return None if v is None else v * factor
-
-    return scale(mn), scale(mx), assumption
-
-
-def salary_midpoint(salary_min: Any, salary_max: Any) -> float | None:
-    """Midpoint of normalized salary bounds; either bound alone is used as-is."""
-    mn, mx, _ = normalize_salary(salary_min, salary_max)
-    if mn is not None and mx is not None:
-        return (mn + mx) / 2.0
-    return mn if mn is not None else mx
+        return None
+    if mn is None:
+        return mx
+    if mx is None:
+        return mn
+    return (mn + mx) / 2.0
 
 
 def _percentile(values: list[float], q: float) -> float:
@@ -81,23 +68,38 @@ def _percentile(values: list[float], q: float) -> float:
     return ordered[rank]
 
 
-def pay_stats(relevant: list[dict[str, Any]]) -> dict[str, Any]:
+def pay_stats(
+    relevant: list[dict[str, Any]], country: str = "us"
+) -> dict[str, Any]:
     """Median, middle 50, disclosing % using actual (non-predicted) salaries only.
 
-    Salary 0 is treated as missing. Hourly/monthly values are annualized with a
-    stated assumption recorded in the returned ``assumptions`` set.
+    Salaries are treated as ANNUAL (no hourly/monthly guessing). Values below
+    the per-country floor are implausible for that country's market: they are
+    excluded from pay statistics and counted under ``excluded_low_count`` so
+    run notes can state the assumption.
+
+    Returns ``median``, ``middle_50``, ``disclosing_pct``, ``currency``,
+    ``floor`` (the country floor applied), ``disclosing`` (count of postings
+    disclosing actual pay), ``excluded_low_count`` and ``assumptions``.
     """
+    floor = COUNTRY_FLOOR.get(str(country).lower(), DEFAULT_FLOOR)
+    currency = currency_for(country)
     actual: list[float] = []
-    assumptions: set[str] = set()
+    excluded_low: list[float] = []
+    assumptions: list[str] = [
+        f"Adzuna salaries treated as annual ({country} -> {currency}); "
+        f"per-country floor assumption: {floor:,.0f} {currency}/year minimum"
+    ]
     for p in relevant:
         if not tools._has_actual_salary(p):
             continue  # predicted salaries excluded from pay statistics
         mid = salary_midpoint(p.get("salary_min"), p.get("salary_max"))
-        _mn, _mx, assumption = normalize_salary(p.get("salary_min"), p.get("salary_max"))
-        if assumption:
-            assumptions.add(assumption)
-        if mid is not None:
-            actual.append(mid)
+        if mid is None:
+            continue
+        if mid < floor:
+            excluded_low.append(mid)
+            continue
+        actual.append(mid)
 
     n_relevant = len(relevant)
     if actual:
@@ -113,7 +115,11 @@ def pay_stats(relevant: list[dict[str, Any]]) -> dict[str, Any]:
         "median": med,
         "middle_50": [q1, q3],
         "disclosing_pct": round(disclosing_pct, 1),
-        "assumptions": sorted(assumptions),
+        "disclosing": len(actual),
+        "currency": currency,
+        "floor": floor,
+        "excluded_low_count": len(excluded_low),
+        "assumptions": assumptions,
     }
 
 

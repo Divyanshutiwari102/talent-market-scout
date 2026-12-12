@@ -1,57 +1,70 @@
-"""Salary handling: 0 is missing, hourly/monthly annualized with a stated assumption."""
+"""Fix #2: salaries treated as annual; per-country implausibility floors.
+
+Adzuna salaries are treated as ANNUAL — no currency-blind hourly/monthly
+guessing. Values below the per-country floor are excluded from pay statistics
+and counted (excluded_low_count); thresholds live per country in analysis and
+are stated as assumptions.
+"""
 
 from src.scout import analysis
 
 
-def test_salary_zero_treated_as_missing():
-    mn, mx, assumption = analysis.normalize_salary(0, 0)
-    assert mn is None and mx is None
-    assert assumption is None
-
-    mn, mx, assumption = analysis.normalize_salary(0, 70000)
-    assert mn is None and mx == 70000
-
-    assert analysis.salary_midpoint(0, 0) is None
-    assert analysis.salary_midpoint(0, 80000) == 80000
-
-
-def test_hourly_salary_annualized_with_assumption():
-    mn, mx, assumption = analysis.normalize_salary(30, 60)  # $30-$60/hour
-    assert assumption is not None and "hourly" in assumption
-    assert mn == 30 * 2080   # 62400
-    assert mx == 60 * 2080   # 124800
-    assert analysis.salary_midpoint(30, 60) == (62400 + 124800) / 2
-
-
-def test_monthly_salary_annualized_with_assumption():
-    mn, mx, assumption = analysis.normalize_salary(3000, 8000)  # $3k-$8k/month
-    assert assumption is not None and "monthly" in assumption
-    assert mn == 36000
-    assert mx == 96000
-
-
-def test_annual_salary_unchanged_no_assumption():
-    mn, mx, assumption = analysis.normalize_salary(60000, 100000)
-    assert assumption is None
-    assert mn == 60000 and mx == 100000
+def test_salary_annual_raw_no_hourly_monthly_guessing():
+    # $30-$60 treated as annual, NOT annualized at 40 h/week x 52 weeks.
+    assert analysis.salary_midpoint(30, 60) == 45
+    # $3k-$8k/month treated as annual, NOT x 12.
+    assert analysis.salary_midpoint(3000, 8000) == 5500
     assert analysis.salary_midpoint(60000, 100000) == 80000
 
 
-def test_single_bound_used_as_is():
+def test_salary_zero_and_missing_treated_as_none():
+    assert analysis.salary_midpoint(0, 0) is None
+    assert analysis.salary_midpoint(None, 80000) == 80000
     assert analysis.salary_midpoint(70000, None) == 70000
-    assert analysis.salary_midpoint(None, 90000) == 90000
 
 
-def test_pay_stats_excludes_zero_and_predicted():
-    postings = [
-        {"salary_min": 0, "salary_max": 0, "salary_is_predicted": "0"},
-        {"salary_min": None, "salary_max": None, "salary_is_predicted": "0"},
-        {"salary_min": 50000, "salary_max": 70000, "salary_is_predicted": "1"},  # predicted -> excluded
-        {"salary_min": 60000, "salary_max": 80000, "salary_is_predicted": "0"},  # actual
-        {"salary_min": 40000, "salary_max": 60000, "salary_is_predicted": False},  # actual
+def test_pay_stats_excludes_below_country_floor():
+    posts = [
+        {"salary_min": 600000, "salary_max": 800000, "salary_is_predicted": "0"},  # INR, included
+        {"salary_min": 120000, "salary_max": 180000, "salary_is_predicted": "0"},  # INR, below 240000 floor
+        {"salary_min": 50000, "salary_max": 70000, "salary_is_predicted": "0"},     # USD, included
+        {"salary_min": 15000, "salary_max": 16000, "salary_is_predicted": "0"},     # USD, below 20000 floor
     ]
-    stats = analysis.pay_stats(postings)
-    # only the last two are actual (non-predicted, non-zero)
-    assert stats["median"] == 60000  # (50000+70000)/2=60000, (40000+60000)/2=50000 -> median 55000? let's compute
-    assert stats["disclosing_pct"] == 40.0  # 2 of 5
-    assert stats["assumptions"] == []
+
+    stats_in = analysis.pay_stats(posts[:2], country="in")
+    assert stats_in["excluded_low_count"] == 1
+    assert stats_in["disclosing"] == 1
+    assert stats_in["median"] == 700000
+    assert stats_in["disclosing_pct"] == 50.0  # 1 of 2 relevant postings
+
+    stats_us = analysis.pay_stats(posts[2:], country="us")
+    assert stats_us["excluded_low_count"] == 1
+    assert stats_us["disclosing"] == 1
+    assert stats_us["median"] == 60000
+
+
+def test_pay_stats_floor_per_country_stated_as_assumption():
+    stats = analysis.pay_stats([], country="in")
+    joined = " ".join(stats["assumptions"])
+    assert "annual" in joined
+    assert "240,000" in joined or "240000" in joined
+    assert "INR" in joined
+
+    stats = analysis.pay_stats([], country="us")
+    joined = " ".join(stats["assumptions"])
+    assert "20,000" in joined or "20000" in joined
+    assert "USD" in joined
+
+    # unknown country falls back to the default floor
+    stats = analysis.pay_stats([], country="xx")
+    assert stats["floor"] == analysis.DEFAULT_FLOOR
+
+
+def test_pay_predicted_still_excluded():
+    posts = [
+        {"salary_min": 500000, "salary_max": 700000, "salary_is_predicted": "1"},  # predicted -> excluded
+        {"salary_min": 600000, "salary_max": 800000, "salary_is_predicted": "0"},   # actual
+    ]
+    stats = analysis.pay_stats(posts, country="in")
+    assert stats["disclosing"] == 1
+    assert stats["median"] == 700000

@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import os
 import sys
+import uuid
+from datetime import datetime, timezone
 
 from dotenv import load_dotenv
 from langgraph.types import Command
@@ -30,6 +32,17 @@ def _require_keys() -> None:
         sys.exit(2)
 
 
+def make_run_id() -> str:
+    """Unique id for this run: UTC timestamp + short random hex.
+
+    Output files are named with the run_id so runs never overwrite each other.
+    """
+    return (
+        f"scout-{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%S')}"
+        f"-{uuid.uuid4().hex[:6]}"
+    )
+
+
 def main() -> None:
     load_dotenv()
     _require_keys()
@@ -44,7 +57,7 @@ def main() -> None:
         sys.exit(2)
 
     graph = build_graph()
-    run_id = "scout-run"
+    run_id = make_run_id()
     thread_id = run_id
     config = {"configurable": {"thread_id": thread_id}}
     state = {

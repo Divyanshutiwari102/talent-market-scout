@@ -59,6 +59,8 @@ class ScoutState(TypedDict, total=False):
     run_notes: list[str]         # Q&A, postings analysed, assumptions
     output_paths: dict | None    # paths written by write_brief
     run_id: str                  # id used to name output files
+    from_original_title: int     # deduped postings from the original title search
+    from_broadened: int          # deduped postings added by broadened retries
 
 
 class BatchSkills(BaseModel):
@@ -84,6 +86,12 @@ class Insight(BaseModel):
 class Demand(BaseModel):
     relevant_postings: int
     fetched_total: int
+    from_original_title: int = Field(
+        default=0, description="deduped postings from the original title search"
+    )
+    from_broadened: int = Field(
+        default=0, description="deduped postings added by broadened retries"
+    )
     recency_pct: float = Field(description="% of relevant postings posted within 14 days")
     top_employers: list[dict] = Field(description="[{employer, count}, ...] top 5")
 
@@ -117,3 +125,24 @@ class Brief(BaseModel):
     recommendations: Recommendations
     hiring_outlook: HiringOutlook
     run_notes: list[str]
+
+
+# ---------------------------------------------------------------------------
+# Gemini narrative: ONE call writes the summary + 3-4 insights.
+# Python passes all numbers as facts; the model must not invent any.
+# Python sets confidence and posting_count on every insight.
+# ---------------------------------------------------------------------------
+
+class NarrativeInsight(BaseModel):
+    title: str = Field(description="Short insight title, e.g. 'Demand — act fast'")
+    text: str = Field(description="One actionable sentence telling the recruiter what to do")
+
+
+class NarrativeOut(BaseModel):
+    """Single Gemini call output: summary + 3-4 actionable insights."""
+    summary: str = Field(description="2-3 sentence market summary")
+    insights: list[NarrativeInsight] = Field(
+        description="3-4 insights, each telling the recruiter what to DO",
+        min_length=3,
+        max_length=4,
+    )
