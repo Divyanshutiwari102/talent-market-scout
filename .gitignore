@@ -1,0 +1,49 @@
+# Environment (never commit real credentials)
+.env
+.env.local
+*.env
+
+# Adzuna API response cache (protects quota; never committed)
+.cache/
+
+# Project working notes kept out of the repo at the author's request
+CLAUDE.md
+PLAN.md
+
+# Binaries
+*.pdf
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+parts/
+lib/
+lib64/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+
+# Virtual environments
+.venv/
+venv/
+ENV/
+
+# Editor / OS
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
