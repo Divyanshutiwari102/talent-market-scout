@@ -224,13 +224,28 @@ def apply_answers(state: ScoutState) -> ScoutState:
             ans = _merge_role(ans, original_role)
         request[field] = (ans or "").strip()
 
-    for key in ("role", "location"):
-        if not request.get(key):
-            request[key] = "unspecified"
+    # Never send "unspecified" or an empty title to Adzuna: if the role is still
+    # empty after the answers, recover it from the raw request (text before the
+    # first comma) and record the assumption instead of sending "unspecified".
+    if not request.get("role"):
+        if original_role:
+            request["role"] = original_role
             run_notes.append(
-                f"Assumption: {key} was never specified; defaulting to "
-                f"'{request[key]}' so the search can still run."
+                f"Assumption: role was never specified; using '{original_role}' "
+                f"from the original request so the search can still run."
             )
+        else:
+            request["role"] = "unspecified"
+            run_notes.append(
+                "Assumption: role was never specified and no role could be "
+                "recovered from the request; defaulting to 'unspecified'."
+            )
+    if not request.get("location"):
+        request["location"] = "unspecified"
+        run_notes.append(
+            "Assumption: location was never specified; defaulting to "
+            "'unspecified' so the search can still run."
+        )
 
     return {
         "request": request,
@@ -486,6 +501,12 @@ def broaden_query(state: ScoutState) -> ScoutState:
     def _is_new(combo):
         return combo not in searched
 
+    # Number of broadened searches actually performed (retries that sent a new
+    # search to Adzuna). Only incremented when a *new* title + location combo
+    # is queued, so it always reflects the real number of broadened searches.
+    retries_done = stage
+    exhausted = False
+
     if stage == 0:
         # Retry 1: widen to the whole country. Drop seniority from the title if
         # present (so "senior data analyst" -> "data analyst"); otherwise keep
@@ -509,13 +530,16 @@ def broaden_query(state: ScoutState) -> ScoutState:
                     "to the whole country"
                 )
             run_notes.append("Broadening (retry 1): " + " and ".join(bits) + ".")
+            searched.append((new_query, new_location))
+            plan["broaden_stage"] = 1
+            retries_done = 1
         else:
+            exhausted = True
             run_notes.append(
                 "Broadening (retry 1): title + whole country already searched; "
-                "no change made."
+                "no new combo to try, ending broadened retries "
+                f"({retries_done} broadened search(es) performed)."
             )
-        searched.append((new_query, new_location))
-        plan["broaden_stage"] = 1
     else:
         # Retry 2: shorter or related title, whole country.
         new_location = ""
@@ -544,20 +568,24 @@ def broaden_query(state: ScoutState) -> ScoutState:
                 "Broadening (retry 2): tried a related/shorter title "
                 f"'{new_query}' (was '{query}'), location stays the whole country."
             )
+            searched.append((new_query, new_location))
+            plan["broaden_stage"] = 2
+            retries_done = 2
         else:
+            exhausted = True
             run_notes.append(
                 "Broadening (retry 2): no different title or whole-country "
-                "combo left to try; keeping the current plan."
+                f"combo left to try, ending broadened retries "
+                f"({retries_done} broadened search(es) performed)."
             )
-        searched.append((new_query, new_location))
-        plan["broaden_stage"] = 2
 
     plan["searched_combos"] = [list(c) for c in searched]
+    plan["broaden_exhausted"] = exhausted
 
     return {
         "search_plan": plan,
         "search_broadened": True,
-        "retry_count": stage + 1,
+        "retry_count": retries_done,
         "run_notes": run_notes,
     }
 
@@ -860,8 +888,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         ),
         (
             "Recency",
-            f"{recency}% of relevant postings were posted within the last 14 days — "
-            f"{'a fresh market: expect listings to move fast.' if recency >= 50 else 'most listings are older than 14 days.'}",
+            (
+                "No relevant postings to measure recency."
+                if n_relevant == 0
+                else f"{recency}% of relevant postings were posted within the last 14 days — "
+                f"{'a fresh market: expect listings to move fast.' if recency >= 50 else 'most listings are older than 14 days.'}"
+            ),
             _confidence_demand(n_relevant, n_employers),
             n_relevant,
         ),

@@ -24,11 +24,25 @@ def route_after_fetch(state: ScoutState) -> str:
     and say so in the brief's coverage note.
     """
     relevant = state.get("relevant_postings") or []
+    rc = int(state.get("retry_count", 0))
     if len(relevant) >= 10:
         return "analyze_postings"
-    if int(state.get("retry_count", 0)) < 2:
+    if rc < 2:
         return "broaden_query"
     return "analyze_postings"
+
+
+def route_after_broaden(state: ScoutState) -> str:
+    """After broaden_query: either fetch the new (broadened) search, or stop.
+
+    If broaden_query found no new title + location combo (``search_plan
+    broaden_exhausted``), do not call Adzuna again — end the retries and go
+    straight to analysis, so ``retry_count`` reflects the real number of
+    broadened searches performed.
+    """
+    if state.get("search_plan", {}).get("broaden_exhausted"):
+        return "analyze_postings"
+    return "fetch_postings"
 
 
 def build_graph():
@@ -59,7 +73,11 @@ def build_graph():
         route_after_fetch,
         {"broaden_query": "broaden_query", "analyze_postings": "analyze_postings"},
     )
-    builder.add_edge("broaden_query", "fetch_postings")
+    builder.add_conditional_edges(
+        "broaden_query",
+        route_after_broaden,
+        {"fetch_postings": "fetch_postings", "analyze_postings": "analyze_postings"},
+    )
     builder.add_edge("analyze_postings", "write_brief")
     builder.add_edge("write_brief", END)
 
