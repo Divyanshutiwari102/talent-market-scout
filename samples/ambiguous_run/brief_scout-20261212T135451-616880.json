@@ -1,0 +1,151 @@
+{
+  "summary": "The Texas software engineering market shows strong demand with a senior-level focus, driven by prominent employers like Elastic and Fidelity. With a median annual salary of USD 150,000 and moderate pay transparency, securing top talent requires competitive offers and active sourcing. Analysed 115 of 463 matching postings.",
+  "insights": [
+    {
+      "title": "Demand volume",
+      "text": "115 relevant posting(s) across 90 distinct employer(s) — fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement. Hiring is spread across many employers — no single employer dominates.",
+      "confidence": "High",
+      "posting_count": 115
+    },
+    {
+      "title": "Budgeting pay",
+      "text": "Anchor your compensation discussions around the median annual salary of USD 150,000, using the middle 50% range of USD 135,950 to USD 175,000 to construct competitive offers.",
+      "confidence": "High",
+      "posting_count": 49
+    },
+    {
+      "title": "Screening skills",
+      "text": "Source and screen candidates specifically for in-demand technical proficiencies including artificial intelligence, java, azure, python, next.js, .net, and angular.",
+      "confidence": "Low",
+      "posting_count": 115
+    },
+    {
+      "title": "Recency",
+      "text": "23.5% of relevant postings were posted within the last 14 days — most listings are older than 14 days.",
+      "confidence": "High",
+      "posting_count": 115
+    }
+  ],
+  "demand": {
+    "relevant_postings": 115,
+    "fetched_total": 128,
+    "from_original_title": 115,
+    "from_broadened": 0,
+    "recency_pct": 23.5,
+    "top_employers": [
+      {
+        "employer": "Elastic",
+        "count": 6
+      },
+      {
+        "employer": "Vizient",
+        "count": 4
+      },
+      {
+        "employer": "Fidelity",
+        "count": 4
+      },
+      {
+        "employer": "Procore Technologies",
+        "count": 3
+      },
+      {
+        "employer": "Steadily",
+        "count": 3
+      }
+    ]
+  },
+  "pay": {
+    "median": 150000.0,
+    "middle_50": [
+      135950.0,
+      175000.0
+    ],
+    "disclosing_pct": 42.6,
+    "currency": "USD",
+    "period": "annual"
+  },
+  "skills": {
+    "artificial intelligence": 5,
+    "java": 4,
+    "azure": 4,
+    "python": 3,
+    "next.js": 3,
+    ".net": 3,
+    "angular": 3,
+    "typescript": 2,
+    "postgresql": 2,
+    "react": 2,
+    "databricks": 2,
+    "kubernetes": 2,
+    "c++": 2,
+    "jenkins": 2,
+    "security": 2,
+    "location services": 2,
+    "sql server": 1,
+    "aws": 1,
+    "consul": 1,
+    "istio": 1,
+    "envoy": 1,
+    "datadog": 1,
+    "grafana": 1,
+    "prometheus": 1,
+    "c": 1,
+    "ada": 1,
+    "linux": 1,
+    "windows": 1,
+    "azure devops": 1,
+    "vue.js": 1,
+    "node.js": 1,
+    "html": 1,
+    "css": 1,
+    "git": 1,
+    "javascript": 1,
+    "microsoft 365": 1,
+    "sharepoint": 1,
+    "vue": 1,
+    "cosmos db": 1,
+    "machine learning": 1,
+    "automation": 1,
+    "risk management": 1,
+    "finance": 1,
+    "security clearance": 1,
+    "frontend": 1,
+    "system design": 1,
+    "autonomous systems": 1,
+    "golang": 1,
+    "go": 1,
+    "ruby on rails": 1,
+    "real estate": 1,
+    "control systems": 1,
+    "quantum computing": 1,
+    "data platform": 1
+  },
+  "recommendations": {
+    "job_title": "Senior Software Engineer",
+    "salary_band": "USD 135,950 - 175,000 per year (median USD 150,000, based on 49 disclosing posting(s))",
+    "top_skills": [
+      "artificial intelligence",
+      "java",
+      "azure",
+      "python",
+      "next.js",
+      ".net",
+      "angular"
+    ]
+  },
+  "hiring_outlook": {
+    "label": "Hard to fill",
+    "reason": "Adzuna total count 463 (high demand) — the role is senior-level."
+  },
+  "run_notes": [
+    "Q: What specific type of engineer are you looking for, such as Software, Mechanical, or Civil? — A: Software",
+    "Q: What level of seniority do you need for this role, for example, Junior, Mid-level, or Senior? — A: Senior",
+    "Adzuna search sent: country=us, title='senior software engineer', location='texas'",
+    "Adzuna returned 128 new posting(s) across 3 page(s); 128 unique deduped in total (Adzuna total count 463).",
+    "Postings analysed: 115 relevant postings — 115 from the original title search and 0 added by broadened searches.",
+    "Assumption: Adzuna salaries treated as annual (us -> USD); per-country floor assumption: 20,000 USD/year minimum.",
+    "Assumption: skills counted from Adzuna description snippets only; counts undercount the real market.",
+    "Assumption: this brief uses one currency per country (USD for United States); that mapping is not verified against Adzuna docs."
+  ]
+}
