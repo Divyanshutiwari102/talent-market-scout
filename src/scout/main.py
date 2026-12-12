@@ -13,6 +13,7 @@ import os
 import sys
 import uuid
 from datetime import datetime, timezone
+from typing import Any
 
 from dotenv import load_dotenv
 from langgraph.types import Command
@@ -30,6 +31,16 @@ def _require_keys() -> None:
             "Copy .env.example to .env and fill in your keys (never commit .env).\n"
         )
         sys.exit(2)
+
+
+def _question_text(q: Any) -> str:
+    """Return only the question text for display — never the literal ``None``
+    and never the whole question dict."""
+    if isinstance(q, dict):
+        return q.get("question") or ""
+    if q is None:
+        return ""
+    return str(q)
 
 
 def make_run_id() -> str:
@@ -86,7 +97,7 @@ def main() -> None:
         # Each question gets its own line; answers are never split on commas.
         print("\n--- Clarification needed ---")
         for i, q in enumerate(questions, 1):
-            print(f"  {i}. {q}")
+            print(f"  {i}. {_question_text(q)}")
         answers = []
         for i in range(1, len(questions) + 1):
             answers.append(input(f"  Your answer to Q{i}: ").strip())

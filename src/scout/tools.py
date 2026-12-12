@@ -207,7 +207,9 @@ def _dedupe(postings: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Drop duplicates.
 
     A posting is a duplicate if EITHER its ``redirect_url`` matches an already-seen
-    URL, OR its title+company+location matches an already-seen triple.
+    URL, OR its title+company+description matches an already-seen triple — the same
+    job advertised in several locations counts once (location is deliberately not
+    part of the key).
     """
     seen_urls: set[str] = set()
     seen_triples: set[tuple[str, str, str]] = set()
@@ -217,7 +219,7 @@ def _dedupe(postings: list[dict[str, Any]]) -> list[dict[str, Any]]:
         triple = (
             (p.get("title") or "").strip().lower(),
             (p.get("company", {}).get("display_name") or "").strip().lower(),
-            (p.get("location", {}).get("display_name") or "").strip().lower(),
+            (p.get("description") or "").strip().lower(),
         )
         if url and url in seen_urls:
             continue

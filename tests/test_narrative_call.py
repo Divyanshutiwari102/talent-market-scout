@@ -73,10 +73,11 @@ def test_one_narrative_call_writes_summary_and_insights(monkeypatch):
     out = nodes.analyze_postings(state)
     brief = out["brief"]
 
-    # The single narrative call supplied summary + insight text, but demand
-    # and recency text always come from Python.
+    # Both postings are from Acme (100% > 25%) -> Python flags the skew in
+    # both the summary and the skills insight, even on the LLM path.
     assert brief["summary"] == (
-        "AI-written market summary. Analysed 2 of 5 matching postings."
+        "AI-written market summary. Analysed 2 of 5 matching postings. "
+        "Results are skewed by Acme (100% of postings)."
     )
     assert len(brief["insights"]) == 4
     by_title = {ins["title"]: ins["text"] for ins in brief["insights"]}
@@ -86,7 +87,10 @@ def test_one_narrative_call_writes_summary_and_insights(monkeypatch):
         "a thin pool: broaden the title or location."
     )
     assert by_title["Pay disclosure"] == "Budget around the median band."
-    assert by_title["Skills signal"] == "Screen for python and sql."
+    assert by_title["Skills signal"] == (
+        "Screen for python and sql. Results are skewed by Acme "
+        "(100% of postings), so skill counts reflect that employer's stack."
+    )
     assert by_title["Recency"] == (
         "100.0% of relevant postings were posted within the last 14 days — "
         "a fresh market: expect listings to move fast."

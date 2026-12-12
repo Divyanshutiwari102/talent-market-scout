@@ -287,6 +287,113 @@ def test_write_brief_skills_show_count_of_total_percentage(tmp_path, monkeypatch
         os.chdir(orig_cwd)
 
 
+class _SkewNarrativeLLM:
+    """Succeeding fake narrative LLM with its own (different) text."""
+
+    def invoke(self, input):
+        return NarrativeOut(
+            summary="AI-written summary text.",
+            insights=[
+                NarrativeInsight(title="Demand volume", text="LLM demand text."),
+                NarrativeInsight(title="Pay disclosure", text="LLM pay text."),
+                NarrativeInsight(title="Skills signal", text="LLM skills text."),
+                NarrativeInsight(title="Recency", text="LLM recency text."),
+            ],
+        )
+
+
+def test_employer_over_quarter_marks_skewed_in_summary_and_skills(monkeypatch):
+    """One employer with more than 25% of postings -> Python says so in the
+    summary and in the skills insight, even on the LLM path."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}", company={"display_name": "Acme"})
+        for i in range(8)
+    ] + [
+        dict(_posting(), redirect_url=f"https://x.com/oth-{i}", company={"display_name": f"Employer {i}"})
+        for i in range(2)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    brief = out["brief"]
+
+    assert "Results are skewed by Acme (80% of postings)." in brief["summary"]
+    assert brief["insights"][2]["text"] == (
+        "LLM skills text. Results are skewed by Acme (80% of postings), "
+        "so skill counts reflect that employer's stack."
+    )
+
+
+def test_analysed_sentence_includes_broader_searches(monkeypatch):
+    """If any broadened postings are included: 'Analysed X postings,
+    including broader searches.' — not the 'X of Y' form."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    postings = [dict(_posting(), redirect_url=f"https://x.com/da-{i}") for i in range(4)]
+    state = {
+        "request": {"role": "data analyst", "location": "Bangalore", "seniority": None},
+        "search_plan": {
+            "country": "in", "query": "data analyst", "location": "bangalore",
+            "title_variants": ["data analyst"], "from_original_title": 2,
+            "from_broadened": 2, "adzuna_total_count": 10,
+        },
+        "relevant_postings": postings,
+        "postings": postings,
+        "retry_count": 1,
+        "run_notes": [],
+        "from_original_title": 2,
+        "from_broadened": 2,
+    }
+    out = nodes.analyze_postings(state)
+    summary = out["brief"]["summary"]
+    assert "Analysed 4 postings, including broader searches." in summary
+    assert "Analysed 4 of 10 matching postings." not in summary
+
+
+def test_narrative_prompt_tells_model_not_to_state_posting_counts(monkeypatch):
+    """The single Gemini call is instructed never to state posting counts."""
+    captured = {}
+
+    class CapturingNarrativeLLM:
+        def invoke(self, input):
+            captured["prompt"] = str(input)
+            return NarrativeOut(
+                summary="S.",
+                insights=[
+                    NarrativeInsight(title="Demand volume", text="d."),
+                    NarrativeInsight(title="Pay disclosure", text="p."),
+                    NarrativeInsight(title="Skills signal", text="s."),
+                    NarrativeInsight(title="Recency", text="r."),
+                ],
+            )
+
+    monkeypatch.setattr(model, "get_llm", lambda tools=None, structured=None: CapturingNarrativeLLM())
+    model.reset_counters()
+
+    state = _brief_state([_posting(sn=600000, sx=800000)])
+    nodes.analyze_postings(state)
+    assert "Never state posting counts" in captured["prompt"]
+
+
+def test_brief_markdown_shows_top_10_skills_json_keeps_all():
+    skills = {f"skill {i}": 15 - i for i in range(15)}
+    brief = {"skills": skills, "demand": {"relevant_postings": 46}}
+    md = nodes._brief_markdown(brief)
+    skill_lines = [l for l in md.splitlines() if l.startswith("- skill ")]
+    assert len(skill_lines) == 10
+    assert "- skill 0: 15 of 46 (33%)" in md
+    assert "- skill 9: 6 of 46 (13%)" in md
+    assert "- skill 14" not in md
+    assert "and 5 more skills (full list in the JSON brief)." in md
+
+
 def test_write_brief_writes_json_and_markdown(tmp_path, monkeypatch):
     # Point outputs dir at tmp_path by chdir.
     import os

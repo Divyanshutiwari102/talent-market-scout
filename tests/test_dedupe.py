@@ -74,6 +74,22 @@ def test_dedupe_not_duplicate_when_both_differ():
     assert len(_dedupe(posts)) == 2
 
 
+def test_dedupe_same_company_title_description_across_locations_counts_once():
+    # Same employer + title + description in several locations -> counts once;
+    # location is deliberately not part of the dedupe key.
+    base = {"title": "Data Analyst", "company": {"display_name": "Acme"},
+            "description": "Looking for sql and python expertise."}
+    posts = [
+        {**base, "redirect_url": "https://x.com/1", "location": {"display_name": "Bangalore"}},
+        {**base, "redirect_url": "https://x.com/2", "location": {"display_name": "Dallas"}},
+        {**base, "redirect_url": "https://x.com/3", "location": {"display_name": "Austin"},
+         "description": "Python and aws required."},
+    ]
+    deduped = _dedupe(posts)
+    assert len(deduped) == 2
+    assert {p["location"]["display_name"] for p in deduped} == {"Bangalore", "Austin"}
+
+
 # --- salary_is_predicted string handling ---
 
 def test_predicted_false_for_string_zero():

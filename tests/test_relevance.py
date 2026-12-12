@@ -148,3 +148,68 @@ def test_vague_or_skipped_answer_becomes_assumption_note():
     assert out["request"].get("seniority", "") == ""
     assert "seniority" in notes
     assert len(out["qa_pairs"]) == 3
+
+
+# --- plan_search: seniority goes into the Adzuna search query ---
+
+
+def test_plan_search_uses_seniority_in_adzuna_query():
+    state = {
+        "request": {"role": "data analyst", "location": "Austin", "seniority": "senior"},
+        "run_notes": [],
+    }
+    out = nodes.plan_search(state)
+    plan = out["search_plan"]
+    assert plan["query"] == "senior data analyst"
+    assert plan["title_variants"] == ["senior data analyst"]
+
+
+def test_plan_search_without_seniority_uses_role_only():
+    state = {"request": {"role": "data analyst", "location": "Austin"}, "run_notes": []}
+    plan = nodes.plan_search(state)["search_plan"]
+    assert plan["query"] == "data analyst"
+    assert plan["title_variants"] == ["data analyst"]
+
+
+# --- broaden_query: dropping seniority is recorded in run notes ---
+
+
+def test_broaden_query_drops_seniority_and_records_it():
+    state = {
+        "request": {"role": "data analyst", "seniority": "senior", "location": "Austin"},
+        "search_plan": {
+            "country": "us",
+            "query": "senior data analyst",
+            "location": "austin",
+            "title_variants": ["senior data analyst"],
+            "broaden_stage": 0,
+        },
+        "run_notes": [],
+    }
+    out = nodes.broaden_query(state)
+    assert out["search_plan"]["query"] == "data analyst"
+    assert out["retry_count"] == 1
+    notes = " ".join(out["run_notes"])
+    assert "dropped seniority" in notes
+    assert "senior data analyst" in notes and "data analyst" in notes
+
+
+# --- apply_answers: every clarifying Q&A pair is listed in run notes ---
+
+
+def test_apply_answers_records_each_q_and_a_in_run_notes():
+    state = {
+        "request": {},
+        "questions": [
+            {"field": "location", "question": "Where are you hiring?"},
+            {"field": "role", "question": "What role?"},
+        ],
+        "answers": ["Austin, Texas", "data engineer"],
+        "qa_pairs": [],
+        "run_notes": [],
+    }
+    out = nodes.apply_answers(state)
+    notes = " ".join(out["run_notes"])
+    assert "Q: Where are you hiring? — A: Austin, Texas" in notes
+    assert "Q: What role? — A: data engineer" in notes
+    assert len(out["qa_pairs"]) == 2

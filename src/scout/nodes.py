@@ -157,6 +157,7 @@ def apply_answers(state: ScoutState) -> ScoutState:
         qtext = q.get("question") if isinstance(q, dict) else str(q)
         ans = answers[i] if i < len(answers) else ""
         qa_pairs.append({"field": field, "question": qtext, "answer": ans})
+        run_notes.append(f"Q: {qtext} — A: {ans or '(no answer given)'}")
         if _is_vague(ans):
             how = "skipped (no answer)" if ans == "" else f"vague answer {ans!r}"
             run_notes.append(
@@ -190,17 +191,20 @@ def plan_search(state: ScoutState) -> ScoutState:
     request = state.get("request") or {}
     role = (request.get("role") or "").strip()
     location = (request.get("location") or "").strip()
+    seniority = (request.get("seniority") or "").strip()
     loc_lower = location.lower()
     country = os.getenv("ADZUNA_COUNTRY", "us")
     if any(c in loc_lower for c in ("bangalore", "india", "mumbai", "delhi")):
         country = "in"
     elif any(c in loc_lower for c in ("us", "usa", "texas", "california", "new york")):
         country = "us"
+    # Seniority goes into the Adzuna query so the search itself is seniority-aware.
+    query = f"{seniority} {role}".strip() if seniority else role
     plan = {
         "country": country,
-        "query": role,
+        "query": query,
         "location": location,
-        "title_variants": [role],
+        "title_variants": [query],
         "max_pages": int(os.getenv("ADZUNA_MAX_PAGES", "1")),
         "broaden_stage": 0,  # 0 = initial; incremented by broaden_query
     }
@@ -389,19 +393,31 @@ def broaden_query(state: ScoutState) -> ScoutState:
     """
     plan = dict(state.get("search_plan") or {})
     request = state.get("request") or {}
-    role = (request.get("role") or plan.get("query") or "").strip()
+    request_role = (request.get("role") or "").strip()
+    query = (plan.get("query") or "").strip()
+    # Related-title progression follows the role as originally asked for
+    # (request.role), falling back to the search-plan query.
+    role = request_role or query
     location = (request.get("location") or plan.get("location") or "").strip()
     stage = int(plan.get("broaden_stage", 0))
-    base = base_role(role)
+    # Seniority lives in plan.query (merged there by plan_search); dropping it
+    # broadens to the base title.
+    base = base_role(query)
     related = _RELATED_TITLES.get(role, [])
+    run_notes = list(state.get("run_notes", []))
 
     if stage == 0:
         # First broaden: drop seniority; if unchanged, use related titles.
         # Accumulate variants: the original title stays matchable forever.
         existing_variants = plan.get("title_variants") or []
-        if base != role:
+        if base != query:
             plan["query"] = base
             plan["title_variants"] = _merge_variants(existing_variants, base)
+            run_notes.append(
+                "Broadening dropped seniority from the search title "
+                f"('{query}' -> '{base}'); results may now include postings "
+                "below the requested seniority level."
+            )
         elif related:
             plan["query"] = related[0]
             plan["title_variants"] = _merge_variants(existing_variants, related[0])
@@ -427,6 +443,7 @@ def broaden_query(state: ScoutState) -> ScoutState:
         "search_plan": plan,
         "search_broadened": True,
         "retry_count": stage + 1,
+        "run_notes": run_notes,
     }
 
 
@@ -587,6 +604,10 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     top_employer_share = (
         employers[0]["count"] / n_relevant if employers and n_relevant else 0.0
     )
+    # An employer with over a quarter of postings skews the market read; the
+    # brief says so explicitly in the summary and the skills insight.
+    skewed = bool(employers) and top_employer_share > 0.25
+    skewed_employer = employers[0]["employer"] if skewed else None
 
     # Skills: LLM extracts per batch; Python merges variants, counts once/posting.
     skills_llm = model.get_llm(structured=BatchSkills)
@@ -620,17 +641,14 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     adzuna_total = int(plan.get("adzuna_total_count") or 0)
     high_demand = adzuna_total >= 200
 
-    # Python-computed sentence that must appear in the summary in BOTH the
-    # template and the LLM path. Y = Adzuna total count of the original search.
-    if adzuna_total and adzuna_total >= n_relevant:
-        analysed_sentence = f"Analysed {n_relevant} of {adzuna_total} matching postings."
-    else:
-        analysed_sentence = f"Analysed {n_relevant} postings."
     role_text = (
         f"{(request.get('role') or '')} {(plan.get('query') or '')} "
         f"{' '.join(plan.get('title_variants') or [])}"
     ).lower()
-    specialised = any(tok in role_text for tok in ("senior", "lead", "staff", "principal"))
+    # Seniority counts as a specialised signal even if broadening later drops
+    # it from the search query.
+    seniority = (request.get("seniority") or "").strip()
+    specialised = any(tok in role_text for tok in ("senior", "lead", "staff", "principal")) or bool(seniority)
     if high_demand and specialised:
         outlook = "Hard to fill"
     elif high_demand:
@@ -641,10 +659,18 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         outlook = "Favourable"
     outlook_reason = (
         f"Adzuna total count {adzuna_total} "
-        f"({'high' if high_demand else 'not high'} demand) and role "
-        f"{'is' if specialised else 'is not'} specialised "
-        f"(senior/lead tokens)."
+        f"({'high' if high_demand else 'moderate'} demand) — "
+        f"the role {'is senior-level' if specialised else 'is not senior-level'}."
     )
+
+    # Python-computed sentence that must appear in the summary in BOTH the
+    # template and the LLM path. Y = Adzuna total count of the original search.
+    if n_broadened:
+        analysed_sentence = f"Analysed {n_relevant} postings, including broader searches."
+    elif adzuna_total and adzuna_total >= n_relevant:
+        analysed_sentence = f"Analysed {n_relevant} of {adzuna_total} matching postings."
+    else:
+        analysed_sentence = f"Analysed {n_relevant} postings."
 
     # Insight specifications: Python template text + Python confidence +
     # Python posting count. One Gemini call (below) may override title/text
@@ -686,8 +712,10 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         ),
     ]
 
-    # Recommendations (computed in Python).
-    job_title = (request.get("role") or plan.get("query") or "the role").title()
+    # Recommendations (computed in Python). Seniority is part of the recommended title.
+    role_raw = (request.get("role") or plan.get("query") or "the role").strip()
+    job_title = f"{seniority} {role_raw}".strip() if seniority else role_raw
+    job_title = job_title.title()
     if pay["median"] is not None:
         lo = pay["middle_50"][0]
         hi = pay["middle_50"][1]
@@ -721,7 +749,10 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "to share with a client.\n\n"
             "STRICT RULE: every number below was pre-computed in Python. Use "
             "them exactly as stated. Do NOT invent any number, posting count, "
-            "salary, employer, skill, or percentage. If a fact is unavailable, "
+            "salary, employer, skill, or percentage. Never state posting counts "
+            "or totals (e.g. 'X of Y postings', 'N postings fetched') — Python "
+            "inserts the 'Analysed X ...' sentence itself. If a fact is "
+            "unavailable, "
             'write "not available".\n\n'
             "Every insight is about job postings and the hiring market — "
             "never about individual candidates.\n\n"
@@ -773,6 +804,13 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             f"template summary instead."
         )
 
+    # Python guarantees the skewness callout in the summary in BOTH the
+    # template and the LLM path.
+    if skewed:
+        skew_clause = f" Results are skewed by {skewed_employer} ({top_employer_share:.0%} of postings)."
+        if skew_clause not in summary:
+            summary += skew_clause
+
     # Assemble insights: LLM title/text may override pay (index 1) and skills
     # (index 2) only. Demand (0) and recency (3) text always come from Python;
     # confidence + posting count are always Python-set for every insight.
@@ -785,6 +823,20 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             if insight_texts[i][1]:
                 text = insight_texts[i][1]
         insights.append(Insight(title=ttl, text=text, confidence=conf, posting_count=count))
+
+    # Python guarantees the skewness callout in the skills insight even when
+    # the LLM replaced the skills text (index 2 is the LLM-overridden one).
+    if skewed:
+        old = insights[2]
+        suffix = (
+            f" Results are skewed by {skewed_employer} "
+            f"({top_employer_share:.0%} of postings), so skill counts reflect "
+            f"that employer's stack."
+        )
+        insights[2] = Insight(
+            title=old.title, text=old.text + suffix,
+            confidence=old.confidence, posting_count=old.posting_count,
+        )
 
     brief = Brief(
         summary=summary,
@@ -859,9 +911,13 @@ def _brief_markdown(brief: dict[str, Any]) -> str:
     lines.append(f"- Period: {pay.get('period')}")
     lines.append("\n## Skills (counted once per posting, variants merged)\n")
     n_relevant = (brief.get("demand") or {}).get("relevant_postings") or 0
-    for skill, count in (brief.get("skills") or {}).items():
+    skills_items = list((brief.get("skills") or {}).items())
+    # Markdown shows the top 10 skills; JSON keeps all of them.
+    for skill, count in skills_items[:10]:
         pct = count / n_relevant * 100 if n_relevant else 0.0
         lines.append(f"- {skill}: {count} of {n_relevant} ({pct:.0f}%)")
+    if len(skills_items) > 10:
+        lines.append(f"- ...and {len(skills_items) - 10} more skills (full list in the JSON brief).")
     lines.append("\n## Recommendations\n")
     rec = brief.get("recommendations", {}) or {}
     lines.append(f"- Job title: {rec.get('job_title')}")

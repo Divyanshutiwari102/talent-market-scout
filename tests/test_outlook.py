@@ -79,6 +79,5 @@ def test_hiring_outlook_uses_original_adzuna_total_count(monkeypatch):
     ho = snap.values["brief"]["hiring_outlook"]
     assert ho["label"] == "Competitive"             # 500 >= 200 -> high demand
     assert ho["reason"] == (
-        "Adzuna total count 500 (high demand) and role "
-        "is not specialised (senior/lead tokens)."
+        "Adzuna total count 500 (high demand) — the role is not senior-level."
     )
