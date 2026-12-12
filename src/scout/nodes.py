@@ -12,7 +12,7 @@ from langchain_core.messages import HumanMessage
 from langgraph.types import interrupt
 
 from . import model, tools, analysis
-from .analysis import COUNTRY_CURRENCY
+from .analysis import COUNTRY_CURRENCY, format_money
 from .state import (
     ParseRequestOut,
     ClarifyingQuestion,
@@ -501,10 +501,15 @@ def _confidence_pay(disclosing: int, n_relevant: int, spread_ratio: float | None
     return "Low"
 
 
-def _confidence_skills(n_relevant: int, top3_share: float) -> str:
-    if n_relevant >= 20 and top3_share >= 0.30:
+def _confidence_skills(n_relevant: int, top_share: float) -> str:
+    """High only when there is volume and the top skill covers >= 30%.
+
+    A top skill under 30% of postings lowers confidence to Medium — the
+    market is not converging on a clear skill set.
+    """
+    if n_relevant >= 20 and top_share >= 0.30:
         return "High"
-    if 5 <= n_relevant < 20 or top3_share < 0.30:
+    if 5 <= n_relevant < 20 or top_share < 0.30:
         return "Medium"
     return "Low"
 
@@ -564,14 +569,17 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         "counts undercount the real market."
     )
     run_notes.append(
-        f"Assumption: one country = one currency ({country} -> {currency}); "
-        f"not verified against Adzuna docs."
+        f"Assumption: this brief uses one currency per country ({currency} "
+        f"for {country}); that mapping is not verified against Adzuna docs."
     )
 
     # Demand / recency / employers.
     recency = analysis.recency_pct(relevant)
     employers = analysis.top_employers(relevant)
     n_employers = len(employers)
+    top_employer_share = (
+        employers[0]["count"] / n_relevant if employers and n_relevant else 0.0
+    )
 
     # Skills: LLM extracts per batch; Python merges variants, counts once/posting.
     skills_llm = model.get_llm(structured=BatchSkills)
@@ -583,10 +591,11 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "(skills extraction returned nothing for every posting); the skills "
             "section is left empty in the brief - not a market signal."
         )
-    top_skills = list(skills.keys())[:10]
-    top3_share = 0.0
+    # Recommend only skills found in at least 3 postings.
+    top_skills = [skill for skill, count in skills.items() if count >= 3][:10]
+    top_share = 0.0
     if n_relevant and skills:
-        top3_share = sum(list(skills.values())[:3]) / n_relevant
+        top_share = max(skills.values()) / n_relevant
 
     # Confidence levels (Python thresholds from PLAN.md).
     disclosing = pay["disclosing"]
@@ -631,7 +640,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "Demand volume",
             f"{n_relevant} relevant posting(s) across {n_employers} distinct "
             f"employer(s) — "
-            f"{'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}",
+            f"{'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}"
+            + (
+                " Hiring is spread across many employers — no single employer dominates."
+                if n_relevant and top_employer_share < 0.10
+                else ""
+            ),
             _confidence_demand(n_relevant, n_employers),
             n_relevant,
         ),
@@ -646,13 +660,13 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "Skills signal",
             f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — "
             f"screen for {', '.join(top_skills[:5]) or 'no skills extracted from the description snippets'}.",
-            _confidence_skills(n_relevant, top3_share),
+            _confidence_skills(n_relevant, top_share),
             n_relevant,
         ),
         (
             "Recency",
             f"{recency}% of relevant postings were posted within the last 14 days — "
-            f"{'a fresh market: expect listings to move fast.' if recency >= 50 else 'a stale market: many listings are old.'}",
+            f"{'a fresh market: expect listings to move fast.' if recency >= 50 else 'most listings are older than 14 days.'}",
             _confidence_demand(n_relevant, n_employers),
             n_relevant,
         ),
@@ -674,11 +688,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # --- Fix #4: ONE Gemini call writes the summary + 3-4 insights. --------
     # Python passes every number as a fact; the model must not invent any.
     # Python sets confidence and posting_count on every insight.
+    location_str = request.get("location") or plan.get("location") or "unspecified"
     template_summary = (
-        f"The market for {job_title} in {request.get('location') or plan.get('location') or 'unspecified'} "
-        f"shows {n_relevant} relevant posting(s) out of {len(postings)} fetched "
+        f"The market for {job_title} in {location_str} "
+        f"analysed {n_relevant} of {len(postings)} matching postings "
         f"({n_original} from the original title, {n_broadened} from broadened searches). "
-        f"{'Pay data is limited.' if disclosing < 5 else f'The median salary is about {currency} {pay["median"]:,.0f} per year.'} "
+        f"{'Pay data is limited.' if disclosing < 5 else f'The median salary is about {format_money(pay["median"], currency)} per year.'} "
         f"Hiring outlook: {outlook}."
     )
     summary = template_summary
@@ -694,6 +709,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "them exactly as stated. Do NOT invent any number, posting count, "
             "salary, employer, skill, or percentage. If a fact is unavailable, "
             'write "not available".\n\n'
+            "Every insight is about job postings and the hiring market — "
+            "never about individual candidates.\n\n"
             "Computed facts:\n"
             f"- Role: {request.get('role') or 'not specified'}; "
             f"location: {request.get('location') or 'not specified'}\n"
@@ -702,8 +719,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             f"by broadened retries).\n"
             f"- Recency: {recency}% posted within the last 14 days.\n"
             f"- Top employers: {employers}\n"
-            f"- Pay (annual, {currency}): median {pay['median']}, middle 50% "
-            f"[{pay['middle_50'][0]}, {pay['middle_50'][1]}], "
+            f"- Pay (annual, {currency}): median {format_money(pay['median'], currency)}, middle 50% "
+            f"[{format_money(pay['middle_50'][0], currency)}, {format_money(pay['middle_50'][1], currency)}], "
             f"{pay['disclosing_pct']}% of postings disclose actual pay "
             f"(predicted salaries excluded).\n"
             f"- Skills (counted once per posting, variants merged, from Adzuna "
@@ -727,8 +744,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         ]
     except Exception as exc:  # narrative call failed — template takes over, noted
         run_notes.append(
-            f"Assumption: Gemini narrative call failed ({exc}); using the "
-            f"Python summary/insights template instead."
+            f"The AI summary call failed ({exc}), so this brief uses the "
+            f"template summary instead."
         )
 
     # Assemble insights: LLM title/text where provided; confidence + posting
@@ -805,14 +822,20 @@ def _brief_markdown(brief: dict[str, Any]) -> str:
     lines.append(f"- From broadened searches: {d.get('from_broadened', 0)}")
     lines.append("\n## Pay\n")
     pay = brief.get("pay", {}) or {}
-    lines.append(f"- Median: {pay.get('median')}")
-    lines.append(f"- Middle 50% (q1-q3): {pay.get('middle_50')}")
+    currency = pay.get("currency", "")
+    lines.append(f"- Median: {format_money(pay.get('median'), currency)}")
+    m50 = pay.get("middle_50") or []
+    lo = format_money(m50[0], currency) if len(m50) > 0 else "n/a"
+    hi = format_money(m50[1], currency) if len(m50) > 1 else "n/a"
+    lines.append(f"- Middle 50% (q1-q3): {lo} - {hi}")
     lines.append(f"- % of postings disclosing pay: {pay.get('disclosing_pct')}%")
-    lines.append(f"- Currency: {pay.get('currency')}")
+    lines.append(f"- Currency: {currency}")
     lines.append(f"- Period: {pay.get('period')}")
     lines.append("\n## Skills (counted once per posting, variants merged)\n")
+    n_relevant = (brief.get("demand") or {}).get("relevant_postings") or 0
     for skill, count in (brief.get("skills") or {}).items():
-        lines.append(f"- {skill}: {count}")
+        pct = count / n_relevant * 100 if n_relevant else 0.0
+        lines.append(f"- {skill}: {count} of {n_relevant} ({pct:.0f}%)")
     lines.append("\n## Recommendations\n")
     rec = brief.get("recommendations", {}) or {}
     lines.append(f"- Job title: {rec.get('job_title')}")

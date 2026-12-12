@@ -73,6 +73,140 @@ def test_analyze_postings_builds_complete_brief(monkeypatch):
     assert out["coverage_note"]
 
 
+class _BoomNarrativeLLM:
+    """Narrative LLM that always raises, forcing the Python template."""
+
+    def invoke(self, input):
+        raise RuntimeError("gemini is down")
+
+
+def _brief_state(postings):
+    return {
+        "request": {"role": "data analyst", "location": "Bangalore", "seniority": None},
+        "search_plan": {
+            "country": "in", "query": "data analyst", "location": "bangalore",
+            "title_variants": ["data analyst"], "from_original_title": len(postings),
+            "from_broadened": 0, "adzuna_total_count": 5,
+        },
+        "relevant_postings": postings,
+        "postings": postings,
+        "retry_count": 0,
+        "run_notes": [],
+        "from_original_title": len(postings),
+        "from_broadened": 0,
+    }
+
+
+def test_summary_states_analysed_x_of_y_matching_postings(monkeypatch):
+    """Template summary says 'analysed X of Y matching postings', formats money
+    as INR 1,000,000 (no .0), and drops the old 'out of Y fetched' phrasing."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _BoomNarrativeLLM()
+    )
+    model.reset_counters()
+
+    postings = [
+        dict(_posting(sn=600000, sx=800000), redirect_url=f"https://x.com/da-{i}")
+        for i in range(5)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    summary = out["brief"]["summary"]
+
+    assert f"analysed {len(postings)} of {len(postings)} matching postings" in summary
+    assert "INR 700,000 per year" in summary      # median 700000, no decimals
+    assert ".0" not in summary
+    assert "out of" not in summary or "fetched" not in summary
+
+
+def test_skills_confidence_lower_when_top_skill_under_30_percent():
+    assert nodes._confidence_skills(25, 0.40) == "High"     # volume + dominant top skill
+    assert nodes._confidence_skills(25, 0.25) == "Medium"   # top skill under 30% lowers it
+    assert nodes._confidence_skills(3, 0.90) == "Low"       # thin volume regardless of share
+
+
+def test_recommend_only_skills_found_in_at_least_3_postings(monkeypatch):
+    """java/aws/sql each appear in 2 postings (< 3) -> not recommended; python in 3."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None:
+        _SkillPickerLLM([
+            ["python", "sql"], ["python", "sql"], ["python"],
+            ["java", "aws"], ["java", "aws"],
+        ])
+    )
+    model.reset_counters()
+
+    postings = [dict(_posting(), redirect_url=f"https://x.com/da-{i}") for i in range(5)]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    assert out["brief"]["recommendations"]["top_skills"] == ["python"]
+
+
+class _SkillPickerLLM:
+    def __init__(self, per_posting_skills):
+        self.per_posting_skills = per_posting_skills
+
+    def invoke(self, input):
+        return BatchSkills(postings=self.per_posting_skills)
+
+
+def test_demand_mentions_employer_spread_when_no_employer_has_10_percent(monkeypatch):
+    """12 postings, 12 distinct employers -> top share ~8% < 10% -> spread note."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: FakeSkillsLLM()
+    )
+    model.reset_counters()
+
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}",
+             company={"display_name": f"Employer {i}"})
+        for i in range(12)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "Hiring is spread across many employers" in demand_text
+
+
+def test_low_recency_stated_as_most_listings_older_than_14_days(monkeypatch):
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: FakeSkillsLLM()
+    )
+    model.reset_counters()
+
+    postings = [dict(_posting(), created="2026-11-01T00:00:00Z")]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    recency_text = out["brief"]["insights"][3]["text"]
+    assert "most listings are older than 14 days" in recency_text
+
+
+def test_write_brief_skills_show_count_of_total_percentage(tmp_path, monkeypatch):
+    """Markdown brief shows each skill as '11 of 46 (24%)'."""
+    import os
+    orig_cwd = os.getcwd()
+    os.chdir(tmp_path)
+    try:
+        brief = {
+            "summary": "A market summary.",
+            "demand": {"relevant_postings": 46},
+            "skills": {"python": 11, "sql": 3},
+            "run_notes": [],
+        }
+        state = {"brief": brief, "run_id": "t-skills"}
+        nodes.write_brief(state)
+        md_path = tmp_path / "outputs" / "brief_t-skills.md"
+        markdown = md_path.read_text()
+        assert "- python: 11 of 46 (24%)" in markdown
+        assert "- sql: 3 of 46 (7%)" in markdown
+        # JSON keeps raw counts.
+        import json as _json
+        data = _json.loads((tmp_path / "outputs" / "brief_t-skills.json").read_text())
+        assert data["skills"] == {"python": 11, "sql": 3}
+    finally:
+        os.chdir(orig_cwd)
+
+
 def test_write_brief_writes_json_and_markdown(tmp_path, monkeypatch):
     # Point outputs dir at tmp_path by chdir.
     import os

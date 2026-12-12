@@ -23,6 +23,18 @@ def currency_for(country: str) -> str:
     return COUNTRY_CURRENCY.get(str(country).lower(), f"{str(country).upper()} (assumption)")
 
 
+def format_money(amount: float | None, currency: str) -> str:
+    """Format a Python-computed amount as ``INR 1,000,000`` — no decimals.
+
+    ``amount`` is already computed in Python (midpoint of actual, non-predicted
+    salaries); ``currency`` is the one currency for the market. Returns a plain
+    phrase when no amount is available.
+    """
+    if amount is None:
+        return "no pay data"
+    return f"{currency} {int(round(amount)):,}"
+
+
 # Per-country "implausibly low" annual floors (assumptions, stated in run
 # notes). Adzuna salaries are treated as ANNUAL — no hourly/monthly guessing
 # from currency-blind limits. A full-time salary below its country's floor is

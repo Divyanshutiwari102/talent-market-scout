@@ -115,10 +115,11 @@ def test_narrative_failure_uses_template_and_says_so(monkeypatch):
 
     # Template takes over; failure is stated in run notes.
     notes = " ".join(brief["run_notes"])
-    assert "Gemini narrative call failed" in notes
-    assert brief["summary"].startswith("The market for Data Analyst in Bangalore shows 1 relevant posting(s)")
-    assert "out of 1 fetched" in brief["summary"]
-    assert "relevant posting(s)" in brief["summary"]
+    assert "The AI summary call failed" in notes
+    assert "so this brief uses the template summary instead." in notes
+    assert brief["summary"].startswith("The market for Data Analyst in Bangalore analysed 1 of 1 matching postings")
+    assert "matching postings" in brief["summary"]
+    assert "INR 700,000" not in brief["summary"]   # pay data limited: only 1 posting < 5 disclosing
     assert len(brief["insights"]) == 4
     # confidence + posting_count still set by Python, not the LLM
     for ins in brief["insights"]:
