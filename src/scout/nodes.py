@@ -576,7 +576,14 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # Demand / recency / employers.
     recency = analysis.recency_pct(relevant)
     employers = analysis.top_employers(relevant)
-    n_employers = len(employers)
+    # Distinct employer count is computed separately: top_employers() only
+    # returns the top 5, so len(employers) would under-count distinct employers.
+    distinct_employers = {
+        (p.get("company", {}).get("display_name") or "unknown").strip()
+        for p in relevant
+    }
+    n_distinct_employers = len(distinct_employers)
+    n_employers = n_distinct_employers
     top_employer_share = (
         employers[0]["count"] / n_relevant if employers and n_relevant else 0.0
     )
@@ -612,6 +619,13 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # Hiring outlook — hard-coded in Python; two signals only.
     adzuna_total = int(plan.get("adzuna_total_count") or 0)
     high_demand = adzuna_total >= 200
+
+    # Python-computed sentence that must appear in the summary in BOTH the
+    # template and the LLM path. Y = Adzuna total count of the original search.
+    if adzuna_total and adzuna_total >= n_relevant:
+        analysed_sentence = f"Analysed {n_relevant} of {adzuna_total} matching postings."
+    else:
+        analysed_sentence = f"Analysed {n_relevant} postings."
     role_text = (
         f"{(request.get('role') or '')} {(plan.get('query') or '')} "
         f"{' '.join(plan.get('title_variants') or [])}"
@@ -659,7 +673,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         (
             "Skills signal",
             f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — "
-            f"screen for {', '.join(top_skills[:5]) or 'no skills extracted from the description snippets'}.",
+            f"screen for {', '.join(top_skills[:5]) or 'no single skill appears in at least 3 postings'}.",
             _confidence_skills(n_relevant, top_share),
             n_relevant,
         ),
@@ -691,7 +705,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     location_str = request.get("location") or plan.get("location") or "unspecified"
     template_summary = (
         f"The market for {job_title} in {location_str} "
-        f"analysed {n_relevant} of {len(postings)} matching postings "
+        f"{analysed_sentence} "
         f"({n_original} from the original title, {n_broadened} from broadened searches). "
         f"{'Pay data is limited.' if disclosing < 5 else f'The median salary is about {format_money(pay["median"], currency)} per year.'} "
         f"Hiring outlook: {outlook}."
@@ -719,6 +733,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             f"by broadened retries).\n"
             f"- Recency: {recency}% posted within the last 14 days.\n"
             f"- Top employers: {employers}\n"
+            f"- Adzuna total count of the original search: {adzuna_total}.\n"
             f"- Pay (annual, {currency}): median {format_money(pay['median'], currency)}, middle 50% "
             f"[{format_money(pay['middle_50'][0], currency)}, {format_money(pay['middle_50'][1], currency)}], "
             f"{pay['disclosing_pct']}% of postings disclose actual pay "
@@ -735,10 +750,20 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "source and screen for; (4) recency: how fresh the market is. One "
             "actionable sentence per insight telling the recruiter what to DO.\n\n"
             "Posting counts and confidence levels are set by Python — write only "
-            "title and text for each insight."
+            "title and text for each insight. Demand and recency insight text "
+            "are set by Python — write only title and text for pay and skills."
         )
         out = narrative_llm.invoke(prompt)
-        summary = (out.summary or "").strip() or template_summary
+        llm_summary = (out.summary or "").strip()
+        if llm_summary:
+            # Python guarantees the analysed-postings sentence is present even
+            # when the LLM supplies the summary wording.
+            if analysed_sentence not in llm_summary:
+                summary = llm_summary + " " + analysed_sentence
+            else:
+                summary = llm_summary
+        else:
+            summary = template_summary
         insight_texts = [
             (it.title or "", it.text or "") for it in (out.insights or [])[:4]
         ]
@@ -748,12 +773,13 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             f"template summary instead."
         )
 
-    # Assemble insights: LLM title/text where provided; confidence + posting
-    # count always come from Python (never from the LLM).
+    # Assemble insights: LLM title/text may override pay (index 1) and skills
+    # (index 2) only. Demand (0) and recency (3) text always come from Python;
+    # confidence + posting count are always Python-set for every insight.
     insights = []
     for i, (title, ttext, conf, count) in enumerate(insight_specs):
         ttl, text = title, ttext
-        if i < len(insight_texts):
+        if i < len(insight_texts) and i in (1, 2):  # pay and skills only
             if insight_texts[i][0]:
                 ttl = insight_texts[i][0]
             if insight_texts[i][1]:

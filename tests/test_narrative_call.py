@@ -73,14 +73,24 @@ def test_one_narrative_call_writes_summary_and_insights(monkeypatch):
     out = nodes.analyze_postings(state)
     brief = out["brief"]
 
-    # The single narrative call supplied summary + insight text.
-    assert brief["summary"] == "AI-written market summary."
+    # The single narrative call supplied summary + insight text, but demand
+    # and recency text always come from Python.
+    assert brief["summary"] == (
+        "AI-written market summary. Analysed 2 of 5 matching postings."
+    )
     assert len(brief["insights"]) == 4
     by_title = {ins["title"]: ins["text"] for ins in brief["insights"]}
-    assert by_title["Demand volume"] == "Hire fast — demand is high."
+    # Demand (0) and recency (3) text come from Python, never the LLM.
+    assert by_title["Demand volume"] == (
+        "2 relevant posting(s) across 1 distinct employer(s) — "
+        "a thin pool: broaden the title or location."
+    )
     assert by_title["Pay disclosure"] == "Budget around the median band."
     assert by_title["Skills signal"] == "Screen for python and sql."
-    assert by_title["Recency"] == "Market is fresh — move quickly."
+    assert by_title["Recency"] == (
+        "100.0% of relevant postings were posted within the last 14 days — "
+        "a fresh market: expect listings to move fast."
+    )
 
     # Python sets confidence and posting_count (not the LLM).
     assert brief["insights"][0]["confidence"] == "Low"   # 2 postings, 1 employer
@@ -117,7 +127,9 @@ def test_narrative_failure_uses_template_and_says_so(monkeypatch):
     notes = " ".join(brief["run_notes"])
     assert "The AI summary call failed" in notes
     assert "so this brief uses the template summary instead." in notes
-    assert brief["summary"].startswith("The market for Data Analyst in Bangalore analysed 1 of 1 matching postings")
+    assert brief["summary"].startswith(
+        "The market for Data Analyst in Bangalore Analysed 1 of 5 matching postings."
+    )
     assert "matching postings" in brief["summary"]
     assert "INR 700,000" not in brief["summary"]   # pay data limited: only 1 posting < 5 disclosing
     assert len(brief["insights"]) == 4

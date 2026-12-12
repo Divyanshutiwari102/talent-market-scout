@@ -68,3 +68,14 @@ def test_pay_predicted_still_excluded():
     stats = analysis.pay_stats(posts, country="in")
     assert stats["disclosing"] == 1
     assert stats["median"] == 700000
+
+
+def test_format_money_no_decimals_no_code_words():
+    assert analysis.format_money(700000, "INR") == "INR 700,000"
+    assert analysis.format_money(1000000.9, "USD") == "USD 1,000,001"
+    assert analysis.format_money(80000, "GBP") == "GBP 80,000"
+    assert ".0" not in analysis.format_money(700000, "INR")
+
+
+def test_format_money_none_is_plain_phrase():
+    assert analysis.format_money(None, "INR") == "no pay data"

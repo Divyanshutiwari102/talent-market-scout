@@ -3,7 +3,7 @@
 from langchain_core.messages import AIMessage
 
 from src.scout import model, tools, nodes
-from src.scout.state import BatchSkills
+from src.scout.state import BatchSkills, NarrativeInsight, NarrativeOut
 
 
 class FakeSkillsLLM:
@@ -98,10 +98,10 @@ def _brief_state(postings):
 
 
 def test_summary_states_analysed_x_of_y_matching_postings(monkeypatch):
-    """Template summary says 'analysed X of Y matching postings', formats money
-    as INR 1,000,000 (no .0), and drops the old 'out of Y fetched' phrasing."""
+    """Template AND LLM paths both include 'Analysed X of Y matching postings.'
+    Y is the Adzuna total count of the ORIGINAL search, not the fetched count."""
     monkeypatch.setattr(
-        model, "get_llm", lambda tools=None, structured=None: _BoomNarrativeLLM()
+        model, "get_llm", lambda tools=None, structured=None: _SucceedingLLM()
     )
     model.reset_counters()
 
@@ -113,10 +113,50 @@ def test_summary_states_analysed_x_of_y_matching_postings(monkeypatch):
     out = nodes.analyze_postings(state)
     summary = out["brief"]["summary"]
 
-    assert f"analysed {len(postings)} of {len(postings)} matching postings" in summary
-    assert "INR 700,000 per year" in summary      # median 700000, no decimals
-    assert ".0" not in summary
-    assert "out of" not in summary or "fetched" not in summary
+    assert f"Analysed {len(postings)} of {len(postings)} matching postings." in summary
+
+
+class _SucceedingLLM:
+    """Narrative LLM that succeeds with its own (different) summary text."""
+
+    def invoke(self, input):
+        return NarrativeOut(
+            summary="Completely different AI-written summary text.",
+            insights=[
+                NarrativeInsight(title="Demand volume", text="LLM demand text."),
+                NarrativeInsight(title="Pay disclosure", text="LLM pay text."),
+                NarrativeInsight(title="Skills signal", text="LLM skills text."),
+                NarrativeInsight(title="Recency", text="LLM recency text."),
+            ],
+        )
+
+
+def test_summary_analysed_sentence_when_total_count_missing_or_smaller(monkeypatch):
+    """If adzuna_total_count is missing or smaller than X, write
+    'Analysed X postings.' instead."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SucceedingLLM()
+    )
+    model.reset_counters()
+
+    # adzuna_total_count missing entirely.
+    state = _brief_state([_posting(sn=600000, sx=800000)])
+    state["search_plan"] = {
+        "country": "in", "query": "data analyst", "location": "bangalore",
+        "title_variants": ["data analyst"], "from_original_title": 1,
+        "from_broadened": 0,
+    }
+    out = nodes.analyze_postings(state)
+    assert "Analysed 1 postings." in out["brief"]["summary"]
+
+    # adzuna_total_count smaller than X.
+    state = _brief_state([
+        dict(_posting(sn=600000, sx=800000), redirect_url="https://x.com/da-a"),
+        dict(_posting(sn=600000, sx=800000), redirect_url="https://x.com/da-b"),
+    ])
+    state["search_plan"]["adzuna_total_count"] = 1
+    out = nodes.analyze_postings(state)
+    assert "Analysed 2 postings." in out["brief"]["summary"]
 
 
 def test_skills_confidence_lower_when_top_skill_under_30_percent():
@@ -140,6 +180,46 @@ def test_recommend_only_skills_found_in_at_least_3_postings(monkeypatch):
     state = _brief_state(postings)
     out = nodes.analyze_postings(state)
     assert out["brief"]["recommendations"]["top_skills"] == ["python"]
+
+
+def test_skills_present_but_none_in_three_postings_says_so(monkeypatch):
+    """Skills exist but none appears in 3+ postings -> brief says so, not
+    'no skills extracted'."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None:
+        _SkillPickerLLM([
+            ["python", "sql"], ["java", "aws"], ["docker", "git"],
+            ["tableau", "excel"], ["power bi", "aws"],
+        ])
+    )
+    model.reset_counters()
+
+    postings = [dict(_posting(), redirect_url=f"https://x.com/da-{i}") for i in range(5)]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    skills_text = out["brief"]["insights"][2]["text"]
+    assert "no single skill appears in at least 3 postings" in skills_text
+    assert "no skills extracted" not in skills_text
+
+
+def test_distinct_employer_count_excludes_top_N_cap(monkeypatch):
+    """top_employers() returns only top 5, but n_employers counts every
+    distinct employer separately."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: FakeSkillsLLM()
+    )
+    model.reset_counters()
+
+    # 7 postings, 7 distinct employers; top_employers caps at 5.
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}",
+             company={"display_name": f"Employer {i}"})
+        for i in range(7)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "across 7 distinct employer(s)" in demand_text
 
 
 class _SkillPickerLLM:
