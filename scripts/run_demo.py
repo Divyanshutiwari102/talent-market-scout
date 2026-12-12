@@ -20,7 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from dotenv import load_dotenv
 
-from src.scout.tools import TARGET_COUNT, API_CALL_COUNT, adzuna_search
+from src.scout.tools import TARGET_COUNT, adzuna_search
 
 
 def _require_keys() -> None:

@@ -204,18 +204,27 @@ def adzuna_search(
 
 
 def _dedupe(postings: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """Drop duplicates by ``redirect_url``, falling back to title+company+location."""
-    seen: set[tuple[str, str, str, str]] = set()
+    """Drop duplicates.
+
+    A posting is a duplicate if EITHER its ``redirect_url`` matches an already-seen
+    URL, OR its title+company+location matches an already-seen triple.
+    """
+    seen_urls: set[str] = set()
+    seen_triples: set[tuple[str, str, str]] = set()
     out: list[dict[str, Any]] = []
     for p in postings:
-        key = (
-            (p.get("redirect_url") or "").strip().lower(),
+        url = (p.get("redirect_url") or "").strip().lower()
+        triple = (
             (p.get("title") or "").strip().lower(),
             (p.get("company", {}).get("display_name") or "").strip().lower(),
             (p.get("location", {}).get("display_name") or "").strip().lower(),
         )
-        if key in seen:
+        if url and url in seen_urls:
             continue
-        seen.add(key)
+        if triple in seen_triples:
+            continue
+        if url:
+            seen_urls.add(url)
+        seen_triples.add(triple)
         out.append(p)
     return out

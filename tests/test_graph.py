@@ -1,0 +1,110 @@
+"""Graph-level tests with a fake LLM and fake Adzuna fetch (no real API, no real cache)."""
+
+from langchain_core.messages import AIMessage
+from langgraph.types import Command
+
+from src.scout import model, tools
+from src.scout.graph import build_graph
+from src.scout.state import ParseRequestOut
+
+
+class FakeLLM:
+    def __init__(self, mode="clear"):
+        self.mode = mode
+        self.calls = []
+
+    def invoke(self, input):
+        self.calls.append(input)
+        if isinstance(input, list):  # fetch_postings: list of HumanMessage
+            return AIMessage(
+                content="",
+                tool_calls=[{
+                    "name": "adzuna_search",
+                    "args": {
+                        "query": "data analyst",
+                        "location": "bangalore",
+                        "country": "in",
+                    },
+                    "id": "tc1",
+                }],
+            )
+        # parse_request: plain string prompt
+        if self.mode == "clear":
+            return ParseRequestOut(
+                ambiguous=False,
+                questions=[],
+                normalized={"role": "data analyst", "location": "bangalore"},
+            )
+        return ParseRequestOut(
+            ambiguous=True,
+            questions=["What kind of engineer?"],
+            normalized={"role": "engineer", "location": "texas"},
+        )
+
+
+def fake_fetch_page(country, page, query, location, retries=3):
+    return {
+        "count": 2,
+        "results": [{
+            "redirect_url": "https://x.com/1",
+            "title": "Data Analyst",
+            "company": {"display_name": "Acme"},
+            "location": {"display_name": "Bangalore"},
+            "salary_min": 800000,
+            "salary_max": 1000000,
+            "salary_is_predicted": "0",
+        }],
+    }
+
+
+def _patch(monkeypatch, mode="clear"):
+    monkeypatch.setattr(model, "get_llm", lambda tools=None, structured=None: FakeLLM(mode=mode))
+    monkeypatch.setattr(tools, "_fetch_page", fake_fetch_page)
+    monkeypatch.setattr(tools, "API_CALL_COUNT", 0)  # reset per test
+
+
+def _interrupt_questions(snap):
+    for task in snap.tasks:
+        if task.interrupts:
+            return (task.interrupts[0].value or {}).get("questions", [])
+    return []
+
+
+def test_clear_request_skips_pause(monkeypatch):
+    """Clear request: parse_request -> plan_search -> fetch_postings, no interrupt."""
+    _patch(monkeypatch, mode="clear")
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "t-clear"}}
+    state = {"request": {"raw": "Data Analyst, Bangalore"}, "run_notes": []}
+    graph.invoke(state, config)
+    snap = graph.get_state(config)
+    assert snap.next == (), "clear request must run to END without pausing"
+    assert _interrupt_questions(snap) == []
+    postings = snap.values.get("postings", [])
+    assert len(postings) == 1
+    assert postings[0]["title"] == "Data Analyst"
+
+
+def test_ambiguous_pauses_and_resumes_without_reasking(monkeypatch):
+    """Ambiguous request: pauses at ask_user, resume does not ask again."""
+    _patch(monkeypatch, mode="ambiguous")
+    graph = build_graph()
+    config = {"configurable": {"thread_id": "t-ambig"}}
+    state = {"request": {"raw": "Engineer, Texas"}, "run_notes": []}
+
+    # First invoke -> interrupted at ask_user.
+    graph.invoke(state, config)
+    snap = graph.get_state(config)
+    questions = _interrupt_questions(snap)
+    assert questions, "ambiguous request must pause with questions"
+    assert len(questions) == 1
+
+    # Resume with an answer: ask_user must NOT re-ask (questions cleared).
+    graph.invoke(Command(resume=["Software Engineer"]), config)
+    snap2 = graph.get_state(config)
+    assert snap2.next == (), "resume must run to END, not pause again"
+    assert snap2.values.get("questions") == [], "questions must be cleared after resume"
+    assert snap2.values.get("request", {}).get("role") == "Software Engineer"
+    # fetch_postings ran after resume -> postings present
+    postings = snap2.values.get("postings", [])
+    assert len(postings) == 1

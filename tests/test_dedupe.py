@@ -16,10 +16,12 @@ def _posting(url, title, company, location, salary_is_predicted=False):
 # --- dedupe ---
 
 def test_dedupe_by_redirect_url():
+    # Same URL -> duplicate (url match), even if other fields differ.
+    # Third posting differs in URL AND triple -> kept.
     posts = [
         _posting("https://x.com/1", "Data Analyst", "Acme", "Bangalore"),
-        _posting("https://x.com/1", "Data Analyst", "Acme", "Bangalore"),  # dup URL
-        _posting("https://x.com/2", "Data Analyst", "Acme", "Bangalore"),
+        _posting("https://x.com/1", "Different Title", "Different Co", "Different Loc"),  # dup URL
+        _posting("https://x.com/2", "Senior Dev", "Other Co", "Other Loc"),
     ]
     assert len(_dedupe(posts)) == 2
 
@@ -44,6 +46,32 @@ def test_dedupe_keeps_order():
     ]
     out = _dedupe(posts)
     assert [p["redirect_url"] for p in out] == ["https://x.com/b", "https://x.com/a"]
+
+
+def test_dedupe_duplicate_by_url_only():
+    # Same URL, different title -> duplicate (url match)
+    posts = [
+        _posting("https://x.com/1", "Data Analyst", "Acme", "Bangalore"),
+        _posting("https://x.com/1", "Senior Data Analyst", "Acme", "Bangalore"),
+    ]
+    assert len(_dedupe(posts)) == 1
+
+
+def test_dedupe_duplicate_by_triple_only():
+    # Same title+company+location, different URL -> duplicate (triple match)
+    posts = [
+        _posting("https://x.com/1", "Data Analyst", "Acme", "Bangalore"),
+        _posting("https://x.com/2", "Data Analyst", "Acme", "Bangalore"),
+    ]
+    assert len(_dedupe(posts)) == 1
+
+
+def test_dedupe_not_duplicate_when_both_differ():
+    posts = [
+        _posting("https://x.com/1", "Data Analyst", "Acme", "Bangalore"),
+        _posting("https://x.com/2", "Senior Data Analyst", "Acme", "Bangalore"),
+    ]
+    assert len(_dedupe(posts)) == 2
 
 
 # --- salary_is_predicted string handling ---
