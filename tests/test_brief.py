@@ -336,7 +336,10 @@ def test_analysed_sentence_includes_broader_searches(monkeypatch):
     )
     model.reset_counters()
 
-    postings = [dict(_posting(), redirect_url=f"https://x.com/da-{i}") for i in range(4)]
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}", _broadened=(i >= 2))
+        for i in range(4)
+    ]
     state = {
         "request": {"role": "data analyst", "location": "Bangalore", "seniority": None},
         "search_plan": {
@@ -392,6 +395,100 @@ def test_brief_markdown_shows_top_10_skills_json_keeps_all():
     assert "- skill 9: 6 of 46 (13%)" in md
     assert "- skill 14" not in md
     assert "and 5 more skills (full list in the JSON brief)." in md
+
+
+def test_from_original_plus_broadened_equals_relevant(monkeypatch):
+    """from_original_title + from_broadened must equal relevant_postings."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    # Half flagged broadened, half not.
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}", _broadened=(i < 5))
+        for i in range(10)
+    ]
+    state = _brief_state(postings)
+    state["from_original_title"] = 5
+    state["from_broadened"] = 5
+    out = nodes.analyze_postings(state)
+    d = out["brief"]["demand"]
+    assert d["from_original_title"] + d["from_broadened"] == d["relevant_postings"]
+
+
+def test_salary_band_mentions_posting_count(monkeypatch):
+    """Salary band says how many postings it is based on."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    postings = [
+        dict(_posting(sn=600000, sx=800000), redirect_url=f"https://x.com/da-{i}")
+        for i in range(5)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    band = out["brief"]["recommendations"]["salary_band"]
+    assert "based on 5 disclosing posting(s)" in band
+
+
+def test_recency_under_25_percent_does_not_urge_speed(monkeypatch):
+    """Under 25% recent listings: summary/insight must not call active or speed."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    postings = [
+        dict(_posting(), redirect_url=f"https://x.com/da-{i}",
+             created="2026-01-01T00:00:00Z")  # old -> 0% recent
+        for i in range(30)
+    ]
+    state = _brief_state(postings)
+    out = nodes.analyze_postings(state)
+    demand_text = out["brief"]["insights"][0]["text"]
+    assert "slow-moving market" in demand_text
+    assert "active market" not in demand_text
+    assert "move quickly" not in demand_text
+    summary = out["brief"]["summary"]
+    assert "active" not in summary.lower()
+    assert "speed" not in summary.lower()
+
+
+def test_run_notes_use_country_names_not_codes(monkeypatch):
+    """Run notes say 'United States', not the code 'us' (e.g. 'the us floor')."""
+    monkeypatch.setattr(
+        model, "get_llm", lambda tools=None, structured=None: _SkewNarrativeLLM()
+    )
+    model.reset_counters()
+
+    # Below the US floor (20,000) so the floor assumption is emitted.
+    postings = [
+        dict(_posting(sn=10000, sx=12000), redirect_url=f"https://x.com/da-{i}",
+             company={"display_name": f"Co {i}"})
+        for i in range(3)
+    ]
+    state = {
+        "request": {"role": "data analyst", "location": "Texas", "seniority": None},
+        "search_plan": {
+            "country": "us", "query": "data analyst", "location": "texas",
+            "title_variants": ["data analyst"], "from_original_title": 3,
+            "from_broadened": 0, "adzuna_total_count": 10,
+        },
+        "relevant_postings": postings,
+        "postings": postings,
+        "retry_count": 0,
+        "run_notes": [],
+        "from_original_title": 3,
+        "from_broadened": 0,
+    }
+    out = nodes.analyze_postings(state)
+    notes = " ".join(out["brief"]["run_notes"])
+    assert "United States" in notes
+    assert "the us floor" not in notes
+    assert "for United States" in notes
 
 
 def test_write_brief_writes_json_and_markdown(tmp_path, monkeypatch):

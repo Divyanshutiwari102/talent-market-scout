@@ -60,6 +60,53 @@ def _strips_seniority(role: str) -> str:
     return " ".join(words).strip() or role
 
 
+# Job nouns: an answer that already contains one is used as a full title.
+# Seniority tokens (senior/lead/staff/principal/junior) are NOT job nouns.
+_JOB_NOUNS: set[str] = {
+    "engineer", "analyst", "developer", "scientist", "manager", "designer",
+    "architect", "consultant", "specialist", "administrator", "assistant",
+    "director", "officer", "representative", "coordinator",
+    "technician", "advisor",
+}
+
+# Senior-level tokens: only these count as senior-level for the outlook.
+SENIOR_LEVEL: set[str] = {"senior", "lead", "staff", "principal"}
+
+
+def _has_job_noun(text: str) -> bool:
+    return any(
+        word.strip(".,").lower() in _JOB_NOUNS
+        for word in (text or "").split()
+    )
+
+
+def _extract_noun(text: str) -> str | None:
+    for word in (text or "").split():
+        w = word.strip(".,")
+        if w.lower() in _JOB_NOUNS:
+            return w
+    return None
+
+
+def _merge_role(answer: str, original_role: str) -> str:
+    """Merge a role answer into the original request role.
+
+    A full title (contains a job noun) is used as-is. If the answer has no job
+    noun, keep the noun from the original request so "Engineer" + "Software"
+    becomes "Software Engineer".
+    """
+    answer = (answer or "").strip()
+    original_role = (original_role or "").strip()
+    if not answer:
+        return original_role
+    if _has_job_noun(answer):
+        return answer
+    noun = _extract_noun(original_role)
+    if noun:
+        return f"{answer} {noun}".strip()
+    return answer
+
+
 # ---------------------------------------------------------------------------
 # parse_request
 # ---------------------------------------------------------------------------
@@ -150,6 +197,7 @@ def apply_answers(state: ScoutState) -> ScoutState:
     request = dict(state.get("request", {}))
     qa_pairs = list(state.get("qa_pairs", []))
     run_notes = list(state.get("run_notes", []))
+    original_role = request.get("role", "")
 
     for i, q in enumerate(questions):
         field = q.get("field") if isinstance(q, dict) else None
@@ -164,6 +212,10 @@ def apply_answers(state: ScoutState) -> ScoutState:
                 f"Assumption: {how} to '{qtext}' ({field}); field left as-is."
             )
             continue
+        if field == "role":
+            # Merge the answer with the original request role so a noun-less
+            # answer like "Software" keeps the original noun: "Software Engineer".
+            ans = _merge_role(ans, original_role)
         request[field] = (ans or "").strip()
 
     for key in ("role", "location"):
@@ -562,8 +614,10 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     else:
         coverage_note = ""
 
-    n_original = int(state.get("from_original_title", 0))
-    n_broadened = int(state.get("from_broadened", 0))
+    # Attribution is computed from the RELEVANT postings so that
+    # from_original_title + from_broadened always equals relevant_postings.
+    n_original = sum(1 for p in relevant if not p.get("_broadened"))
+    n_broadened = sum(1 for p in relevant if p.get("_broadened"))
     run_notes.append(
         f"Postings analysed: {n_relevant} relevant postings — {n_original} from "
         f"the original title search and {n_broadened} added by broadened searches."
@@ -577,7 +631,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     if pay.get("excluded_low_count"):
         run_notes.append(
             f"Assumption: {pay['excluded_low_count']} posting(s) below the "
-            f"{country} floor of {pay['floor']:,.0f} {currency}/year were "
+            f"{analysis.country_name(country)} floor of "
+            f"{pay['floor']:,.0f} {currency}/year were "
             f"excluded from pay statistics (Adzuna salaries are treated as "
             f"annual — a currency-blind hourly/monthly guess is never made)."
         )
@@ -587,7 +642,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     )
     run_notes.append(
         f"Assumption: this brief uses one currency per country ({currency} "
-        f"for {country}); that mapping is not verified against Adzuna docs."
+        f"for {analysis.country_name(country)}); that mapping is not verified "
+        f"against Adzuna docs."
     )
 
     # Demand / recency / employers.
@@ -645,10 +701,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         f"{(request.get('role') or '')} {(plan.get('query') or '')} "
         f"{' '.join(plan.get('title_variants') or [])}"
     ).lower()
-    # Seniority counts as a specialised signal even if broadening later drops
-    # it from the search query.
+    # Only senior/lead/staff/principal count as senior-level; junior does not.
     seniority = (request.get("seniority") or "").strip()
-    specialised = any(tok in role_text for tok in ("senior", "lead", "staff", "principal")) or bool(seniority)
+    specialised = (
+        any(tok in role_text for tok in SENIOR_LEVEL)
+        or seniority.lower() in SENIOR_LEVEL
+    )
     if high_demand and specialised:
         outlook = "Hard to fill"
     elif high_demand:
@@ -680,7 +738,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             "Demand volume",
             f"{n_relevant} relevant posting(s) across {n_employers} distinct "
             f"employer(s) — "
-            f"{'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}"
+            f"{'fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement.' if recency < 25 else 'move quickly: this is an active market.' if n_relevant >= 30 else 'a thin pool: broaden the title or location.' if n_relevant < 10 else 'act promptly: a modest pool of employers.'}"
             + (
                 " Hiring is spread across many employers — no single employer dominates."
                 if n_relevant and top_employer_share < 0.10
@@ -716,13 +774,14 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     role_raw = (request.get("role") or plan.get("query") or "the role").strip()
     job_title = f"{seniority} {role_raw}".strip() if seniority else role_raw
     job_title = job_title.title()
+    based_on = f"based on {pay['disclosing']} disclosing posting(s)"
     if pay["median"] is not None:
         lo = pay["middle_50"][0]
         hi = pay["middle_50"][1]
         salary_band = (
-            f"{currency} {lo:,.0f} - {hi:,.0f} per year (median {currency} {pay['median']:,.0f})"
+            f"{currency} {lo:,.0f} - {hi:,.0f} per year (median {currency} {pay['median']:,.0f}, {based_on})"
             if lo is not None and hi is not None
-            else f"{currency} {pay['median']:,.0f} per year median"
+            else f"{currency} {pay['median']:,.0f} per year median ({based_on})"
         )
     else:
         salary_band = f"{currency}: no reliable pay data (too few postings disclosing actual salary)."

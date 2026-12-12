@@ -197,6 +197,30 @@ def test_broaden_query_drops_seniority_and_records_it():
 # --- apply_answers: every clarifying Q&A pair is listed in run notes ---
 
 
+def test_merge_role_keeps_original_noun_for_nounless_answer():
+    # Spec example: "Engineer" + "Software" -> "Software Engineer".
+    assert nodes._merge_role("Software", "Engineer") == "Software Engineer"
+    # Nounless answer keeps the noun from the original request.
+    assert nodes._merge_role("Software", "Data Analyst") == "Software Analyst"
+
+
+def test_merge_role_full_title_used_as_is():
+    assert nodes._merge_role("Data Scientist", "Engineer") == "Data Scientist"
+    assert nodes._merge_role("Devops Engineer", "Data Analyst") == "Devops Engineer"
+
+
+def test_merge_role_answer_with_job_noun_used_as_is():
+    assert nodes._merge_role("Engineer", "Data Analyst") == "Engineer"
+
+
+def test_merge_role_empty_answer_keeps_original():
+    assert nodes._merge_role("", "Data Analyst") == "Data Analyst"
+
+
+def test_merge_role_none_answer_keeps_original():
+    assert nodes._merge_role(None, "Data Analyst") == "Data Analyst"
+
+
 def test_apply_answers_records_each_q_and_a_in_run_notes():
     state = {
         "request": {},

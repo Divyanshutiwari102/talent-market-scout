@@ -22,6 +22,24 @@ def test_merge_skills_counts_once_per_posting_and_merges_variants():
     }
 
 
+def test_generic_skills_are_excluded():
+    """Generic words like 'software engineering' are not actionable skills."""
+    per_posting = [
+        ["python", "sql", "software engineering"],   # generic dropped
+        ["search", "aws", "software development"],   # generic dropped
+        ["python", "communication"],                 # generic dropped
+    ]
+    counts = analysis.merge_skills(per_posting)
+    assert counts == {
+        "python": 2,
+        "sql": 1,
+        "aws": 1,
+    }
+    assert "software engineering" not in counts
+    assert "search" not in counts
+    assert "communication" not in counts
+
+
 def test_canonize_skill():
     assert analysis.canonize_skill("JS") == "javascript"
     assert analysis.canonize_skill("Python3") == "python"

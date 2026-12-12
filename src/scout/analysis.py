@@ -18,9 +18,21 @@ from . import tools
 # currency; one country = one currency is an assumption, stated in run notes).
 COUNTRY_CURRENCY: dict[str, str] = {"us": "USD", "in": "INR", "gb": "GBP"}
 
+# Country codes -> human-readable names, so run notes say "India" not "in".
+COUNTRY_NAMES: dict[str, str] = {
+    "us": "United States",
+    "in": "India",
+    "gb": "United Kingdom",
+}
+
 
 def currency_for(country: str) -> str:
     return COUNTRY_CURRENCY.get(str(country).lower(), f"{str(country).upper()} (assumption)")
+
+
+def country_name(country: str) -> str:
+    """Human-readable country name for a country code."""
+    return COUNTRY_NAMES.get(str(country).lower(), str(country).upper())
 
 
 def format_money(amount: float | None, currency: str) -> str:
@@ -199,6 +211,28 @@ _SKILL_VARIANTS: dict[str, str] = {
 }
 
 
+# Generic, non-concrete words that are not actionable skills. These are
+# excluded from the skills section even when the LLM extracts them.
+GENERIC_SKILL_WORDS: set[str] = {
+    "software engineering",
+    "software development",
+    "web development",
+    "search",
+    "communication",
+    "teamwork",
+    "problem solving",
+    "problem-solving",
+    "leadership",
+    "time management",
+    "critical thinking",
+    "collaboration",
+    "fast-paced",
+    "detail-oriented",
+    "self-starter",
+    "hard worker",
+}
+
+
 def canonize_skill(skill: str) -> str:
     """Merge spelling variants to a canonical skill name."""
     s = (skill or "").strip().lower()
@@ -216,7 +250,9 @@ def merge_skills(per_posting_skills: list[list[str]]) -> dict[str, int]:
         seen: set[str] = set()
         for raw in skills or []:
             canon = canonize_skill(raw)
-            if canon and canon not in seen:
+            if not canon or canon in GENERIC_SKILL_WORDS:
+                continue
+            if canon not in seen:
                 seen.add(canon)
                 counts[canon] = counts.get(canon, 0) + 1
     return dict(sorted(counts.items(), key=lambda kv: kv[1], reverse=True))
