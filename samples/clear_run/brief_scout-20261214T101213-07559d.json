@@ -1,5 +1,5 @@
 {
-  "summary": "The Bangalore market for Data Analysts shows moderate demand with a median advertised salary of INR 1,100,000, where over half of the opportunities were posted recently. Checked 130 of 131 search results; 42 matched the role.",
+  "summary": "The Bangalore Data Analyst market shows moderate hiring activity with a median advertised salary of INR 1,100,000 and steady posting freshness. Checked 130 of 131 search results; 42 matched the role.",
   "insights": [
     {
       "title": "Demand volume",
@@ -8,15 +8,15 @@
       "posting_count": 42
     },
     {
-      "title": "Pay",
-      "text": "Budget between INR 900,000 and INR 1,450,000 annually to remain competitive, keeping in mind that only a small fraction of postings disclose actual pay.",
+      "title": "Salary budgeting",
+      "text": "Budget between INR 900,000 and INR 1,450,000 annually, with a median advertised salary of INR 1,100,000.",
       "confidence": "Medium",
       "posting_count": 6
     },
     {
-      "title": "Skills",
-      "text": "Screen candidates for core capabilities including data governance, reporting, analytics, data management, and data quality.",
-      "confidence": "Medium",
+      "title": "Skills signal",
+      "text": "42 distinct skill(s) identified, counted once per posting with variants merged — the top skill (data science) appears in under 10% of postings — the signal is too weak to rank skills.",
+      "confidence": "Low",
       "posting_count": 42
     },
     {
@@ -66,48 +66,45 @@
     "period": "annual"
   },
   "skills": {
-    "data governance": 5,
-    "reporting": 4,
+    "data science": 4,
     "analytics": 4,
-    "data management": 3,
-    "data quality": 3,
+    "data governance": 4,
     "sql": 2,
-    "data pipelines": 2,
-    "automation": 2,
-    "statistics": 2,
-    "data science": 2,
+    "data engineering": 2,
+    "clinical data analysis": 2,
+    "r&d analytics": 2,
     "data analysis": 2,
     "business analysis": 2,
-    "data modeling": 2,
-    "data infrastructure": 1,
-    "metadata": 1,
+    "statistics": 2,
+    "data warehousing": 2,
+    "reporting": 2,
+    "automation": 1,
     "relational databases": 1,
-    "data systems": 1,
-    "infrastructure management": 1,
-    "etl": 1,
+    "metadata": 1,
     "elt": 1,
+    "etl": 1,
+    "infrastructure management": 1,
     "upi": 1,
-    "business intelligence": 1,
+    "fintech": 1,
     "tableau": 1,
     "marketing analytics": 1,
+    "data pipelines": 1,
+    "dashboards": 1,
     "data analytics": 1,
-    "data warehouse": 1,
     "database": 1,
     "data integration": 1,
     "azure": 1,
+    "cloud technologies": 1,
     "ecommerce": 1,
     "data visualization": 1,
-    "conversational analytics": 1,
-    "data engineering": 1,
+    "data modeling": 1,
     "salesforce": 1,
-    "crm": 1,
-    "data warehousing": 1,
-    "alternative assets data": 1,
+    "business intelligence": 1,
     "workday": 1,
+    "gis": 1,
     "python": 1,
     "pyspark": 1,
     "aws": 1,
-    "gis": 1,
     "ediscovery": 1,
     "data processing": 1,
     "data automation": 1
@@ -115,13 +112,7 @@
   "recommendations": {
     "job_title": "Data Analyst",
     "salary_band": "INR 900,000 - 1,450,000 per year (median INR 1,100,000, based on 6 disclosing posting(s))",
-    "top_skills": [
-      "data governance",
-      "reporting",
-      "analytics",
-      "data management",
-      "data quality"
-    ]
+    "top_skills": []
   },
   "hiring_outlook": {
     "label": "Favourable",

@@ -82,6 +82,12 @@ streamlit run app.py
 
 On macOS/Linux, activate with `source .venv/bin/activate` and use `cp .env.example .env`. Python 3.10+.
 
+## Code layout and coverage
+
+`graph.py` wires the graph, `nodes.py` holds intake and search nodes, `titles.py` matches job titles, `brief.py` builds the brief, `analysis.py` computes statistics and `tools.py` calls Adzuna.
+
+Supported countries: India, US, UK, Australia, Canada, Germany, France, Netherlands, Singapore. For a location the model places elsewhere, no search is run and the brief says so.
+
 ## Confidence thresholds
 
 | Insight | High | Low | Medium | Why |

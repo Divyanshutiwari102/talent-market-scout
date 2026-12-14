@@ -1,0 +1,131 @@
+{
+  "summary": "The Texas software engineer market shows competitive demand with an advertised median annual salary of USD 148,840 and robust posting freshness. Checked 109 of 2663 search results; 99 matched the role.",
+  "insights": [
+    {
+      "title": "Demand volume",
+      "text": "99 relevant posting(s) across 69 distinct employer(s) — move quickly: this is an active market.",
+      "confidence": "High",
+      "posting_count": 99
+    },
+    {
+      "title": "Budget for salary",
+      "text": "Budget a median annual salary of USD 148,840, with the middle 50 percent ranging from USD 117,500 to USD 172,500, keeping in mind that 30.3 percent of postings disclose pay.",
+      "confidence": "Medium",
+      "posting_count": 30
+    },
+    {
+      "title": "Source for key skills",
+      "text": "Screen candidate resumes specifically for artificial intelligence and c++ as primary technical competencies identified in the active job descriptions.",
+      "confidence": "Medium",
+      "posting_count": 99
+    },
+    {
+      "title": "Recency",
+      "text": "52.5% of relevant postings were posted within the last 14 days — a fresh market: expect listings to move fast.",
+      "confidence": "High",
+      "posting_count": 99
+    }
+  ],
+  "demand": {
+    "relevant_postings": 99,
+    "fetched_total": 109,
+    "from_original_title": 99,
+    "from_broadened": 0,
+    "recency_pct": 52.5,
+    "top_employers": [
+      {
+        "employer": "Elastic",
+        "count": 12
+      },
+      {
+        "employer": "JPMorganChase",
+        "count": 6
+      },
+      {
+        "employer": "Procore",
+        "count": 3
+      },
+      {
+        "employer": "Actalent",
+        "count": 3
+      },
+      {
+        "employer": "Housecall Pro",
+        "count": 2
+      }
+    ]
+  },
+  "pay": {
+    "median": 148840.0,
+    "middle_50": [
+      117500.0,
+      172500.0
+    ],
+    "disclosing_pct": 30.3,
+    "currency": "USD",
+    "period": "annual"
+  },
+  "skills": {
+    "artificial intelligence": 10,
+    "c++": 5,
+    "dbt": 2,
+    "java": 2,
+    "elasticsearch": 2,
+    "lucene": 2,
+    "typescript": 2,
+    "python": 2,
+    "llm": 2,
+    "ruby": 1,
+    "web": 1,
+    "backend": 1,
+    "ui/ux": 1,
+    "micro front-end": 1,
+    "infrastructure as code": 1,
+    "machine learning": 1,
+    "api security": 1,
+    "security": 1,
+    "c": 1,
+    "linux": 1,
+    "real-time operating system": 1,
+    "software development lifecycle": 1,
+    "ci/cd": 1,
+    "ci": 1,
+    "azure": 1,
+    "databricks": 1,
+    "epicor erp": 1,
+    "cloud computing": 1,
+    "jenkins": 1,
+    ".net": 1,
+    "apex sdk": 1,
+    "vpn": 1,
+    "nvidia omniverse": 1,
+    "isaac sim": 1,
+    "next.js": 1,
+    "postgresql": 1,
+    "progress 4gl": 1,
+    "openedge": 1
+  },
+  "recommendations": {
+    "job_title": "Software Engineer",
+    "salary_band": "USD 117,500 - 172,500 per year (median USD 148,840, based on 30 disclosing posting(s))",
+    "top_skills": [
+      "artificial intelligence",
+      "c++"
+    ]
+  },
+  "hiring_outlook": {
+    "label": "Competitive",
+    "reason": "about 2419 matching postings (high demand; estimated from Adzuna total count 2663, as 99 of 109 checked matched the role) — the role is not senior-level."
+  },
+  "run_notes": [
+    "Q: What specific engineering discipline or role are you looking for? — A: software",
+    "Search plan: postings from the last 60 days, target up to 150 per title.",
+    "Adzuna search sent: country=us, title='software engineer', location='texas'",
+    "Adzuna returned 109 new posting(s) across 3 page(s); 109 unique deduped in total (Adzuna total count 2663).",
+    "Postings analysed: 99 relevant postings — 99 from the original title search and 0 added by broadened searches.",
+    "Assumption: Adzuna salaries treated as annual (us -> USD); per-country floor assumption: 20,000 USD/year minimum.",
+    "Assumption: skills counted from Adzuna description snippets only; counts undercount the real market.",
+    "Assumption: only full-time postings were searched.",
+    "Assumption: this brief uses one currency per country (USD for United States); that mapping is not verified against Adzuna docs."
+  ]
+}

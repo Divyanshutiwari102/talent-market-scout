@@ -25,7 +25,7 @@ def route_after_fetch(state: ScoutState) -> str:
     """
     relevant = state.get("relevant_postings") or []
     rc = int(state.get("retry_count", 0))
-    if len(relevant) >= 10:
+    if len(relevant) >= 10 or (state.get("search_plan") or {}).get("unsupported"):
         return "analyze_postings"
     if rc < 2:
         return "broaden_query"
