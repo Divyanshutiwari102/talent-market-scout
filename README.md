@@ -10,7 +10,7 @@ A recruiter-facing market brief agent: give it a hiring request (role, location,
 4. **Fetch postings** from Adzuna (paginated, deduplicated, exponential backoff on 429/5xx/timeout; never crashes).
 5. **Filter** postings to relevant ones (keyword match vs title variants).
 6. **Broaden and refetch** if under 10 relevant postings (max 2 broadens, then continue and say so in the brief).
-7. **Analyze** — Python-only statistics; if more than 200 postings, analyzed in batches of 100.
+7. **Analyze** — Python-only statistics; skills are extracted in batches of 100.
 8. **Write brief** — `outputs/brief_<run_id>.json` and `outputs/brief_<run_id>.md`, named by unique run_id so runs never clobber each other.
 
 ### Brief contents
@@ -29,8 +29,8 @@ A recruiter-facing market brief agent: give it a hiring request (role, location,
 ### 1. Clone and enter the folder
 
 ```powershell
-git clone <repo>
-cd Joveo
+git clone <repo-url>
+cd talent-market-scout
 ```
 
 ### 2. Create a virtual environment and install dependencies
@@ -53,11 +53,11 @@ Then edit `.env` with your real keys. `.env` is gitignored and must never be com
 
 ```
 GOOGLE_API_KEY=your-google-ai-studio-api-key
-GEMINI_MODEL=gemini-1.5-flash
+GEMINI_MODEL=gemini-3.5-flash-lite
 ADZUNA_APP_ID=your_app_id        # from https://developer.adzuna.com/signup
 ADZUNA_APP_KEY=your_app_key
 ADZUNA_COUNTRY=us
-ADZUNA_MAX_PAGES=1
+ADZUNA_MAX_PAGES=3
 ```
 
 ## Running
@@ -85,7 +85,7 @@ parse_request → (ambiguous?) ask_user [interrupt → resume with answers]
 
 Conditional edges: (1) clarify or skip, (2) enough postings or broaden/refetch (max 2 retries). `retry_count` only counts broadening steps — Adzuna backoff retries never count toward the limit.
 
-## Choices (documented in PLAN.md)
+## Choices
 
 - **LLM:** Gemini, model name read from `.env` (`GEMINI_MODEL`). Key via `GOOGLE_API_KEY` (`GEMINI_API_KEY` fallback).
 - **Graph:** LangGraph `StateGraph` with a typed state (`ScoutState`, `TypedDict`) and `MemorySaver` checkpointer.
@@ -97,10 +97,12 @@ Conditional edges: (1) clarify or skip, (2) enough postings or broaden/refetch (
 ## Assumptions (claims limited to what the code does)
 
 - One country maps to one currency (us = USD, in = INR, gb = GBP); no currency conversion is done.
-- Per-country salary floors are applied when the estimated band is below the floor for that country.
-- Relevance is a Python keyword match against `search_plan` title variants — close titles are kept (e.g. "Senior Data Analyst" matches variant "data analyst").
-- Batched analysis kicks in above 200 postings (batches of 100).
-- The hiring outlook is a demand-side proxy only: Adzuna total count ≥ 200 signals high demand; senior/lead/staff/principal roles or niche skills signal specialization. It is not a supply-side read.
+- Salaries below a per-country yearly floor are treated as implausible and left out of pay figures.
+- Relevance is a Python keyword match against `search_plan` title variants — close titles are kept (e.g. "Senior Data Analyst" matches "data analyst", "Sr." counts as "Senior").
+- Skills are extracted in batches of 100 postings.
+- Only full-time postings are searched.
+- No skill is recommended when the signal is weak (top skill under 10% of postings, or under 5 postings in a set of 20 or more).
+- The hiring outlook is a demand-side proxy only: an estimate of matching postings (Adzuna total count × share of checked postings that match the role) of 200 or more signals high demand; senior/lead/staff/principal roles count as specialised. It is not a supply-side read.
 
 ## Known limitations
 
@@ -109,7 +111,7 @@ Conditional edges: (1) clarify or skip, (2) enough postings or broaden/refetch (
 - Missing salary fields or tiny samples produce low-confidence sections; the brief still completes.
 - `MemorySaver` is in-memory only — resuming an interrupted run after a process restart is not possible.
 - Clarification is single-turn: once answers are resumed, no further questions are asked in that run.
-- Arbitrary confidence/outlook thresholds (30/15/5 postings, 40% disclosure) — not tuned against live Adzuna data.
+- Confidence and outlook thresholds are simple rules I chose — not tuned against live Adzuna data.
 
 ## Never committed (enforced by `.gitignore`)
 

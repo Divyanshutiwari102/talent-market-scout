@@ -1,0 +1,190 @@
+{
+  "summary": "The Bangalore Data Analyst market features a median advertised salary of INR 1,200,000, with top hiring employers including Multi Recruit and EXL actively recruiting talent. Checked 150 of 378 search results; 120 matched the role.",
+  "insights": [
+    {
+      "title": "Demand volume",
+      "text": "120 relevant posting(s) across 102 distinct employer(s) — fewer than a quarter of postings were posted in the last 14 days — a slow-moving market: do not expect fast movement. Hiring is spread across many employers — no single employer dominates.",
+      "confidence": "High",
+      "posting_count": 120
+    },
+    {
+      "title": "Budget Guidance",
+      "text": "Budget between INR 800,000 and INR 1,500,000 annually to remain competitive with the median market salary of INR 1,200,000.",
+      "confidence": "Medium",
+      "posting_count": 49
+    },
+    {
+      "title": "Core Skills",
+      "text": "Source and screen candidates for essential technical competencies including SQL, Python, Excel, Power BI, and Tableau.",
+      "confidence": "Medium",
+      "posting_count": 120
+    },
+    {
+      "title": "Recency",
+      "text": "17.5% of relevant postings were posted within the last 14 days — most listings are older than 14 days.",
+      "confidence": "High",
+      "posting_count": 120
+    }
+  ],
+  "demand": {
+    "relevant_postings": 120,
+    "fetched_total": 150,
+    "from_original_title": 120,
+    "from_broadened": 0,
+    "recency_pct": 17.5,
+    "top_employers": [
+      {
+        "employer": "Multi Recruit",
+        "count": 5
+      },
+      {
+        "employer": "EXL",
+        "count": 3
+      },
+      {
+        "employer": "Wissen Technology",
+        "count": 2
+      },
+      {
+        "employer": "Amagi Media Labs",
+        "count": 2
+      },
+      {
+        "employer": "Peak Hire Solutions",
+        "count": 2
+      }
+    ]
+  },
+  "pay": {
+    "median": 1200000.0,
+    "middle_50": [
+      800000.0,
+      1500000.0
+    ],
+    "disclosing_pct": 40.8,
+    "currency": "INR",
+    "period": "annual"
+  },
+  "skills": {
+    "sql": 22,
+    "python": 14,
+    "excel": 7,
+    "power bi": 6,
+    "hive": 5,
+    "tableau": 5,
+    "hadoop": 4,
+    "data governance": 4,
+    "data management": 4,
+    "machine learning": 3,
+    "r": 3,
+    "data quality": 3,
+    "artificial intelligence": 3,
+    "data science": 2,
+    "bigquery": 2,
+    "spark": 2,
+    "pandas": 2,
+    "numpy": 2,
+    "alteryx": 2,
+    "etl": 2,
+    "azure": 2,
+    "aws": 2,
+    "data engineering": 2,
+    "data modelling": 2,
+    "data pipelines": 2,
+    "data automation": 2,
+    "healthcare solutions": 2,
+    "medtech": 2,
+    "postgresql": 1,
+    "google apps script": 1,
+    "upi": 1,
+    "sas": 1,
+    "drill": 1,
+    "informatica mdm": 1,
+    "sap": 1,
+    "gcp": 1,
+    "cognos analytics": 1,
+    "big data": 1,
+    "master data management": 1,
+    "change management": 1,
+    "business intelligence": 1,
+    "data warehousing": 1,
+    "client reporting": 1,
+    "data visualization": 1,
+    "mlops": 1,
+    "data intelligence": 1,
+    "research": 1,
+    "technology solutions": 1,
+    "business process analysis": 1,
+    "compliance": 1,
+    "workday": 1,
+    "hr management": 1,
+    "employee data management": 1,
+    "gis": 1,
+    "geospatial data": 1,
+    "pyspark": 1,
+    "data analysis": 1,
+    "data operations": 1,
+    "incident resolution": 1,
+    "scala": 1,
+    "time-series forecasting": 1,
+    "feature engineering": 1,
+    "hyperparameter optimization": 1,
+    "data processing": 1,
+    "ediscovery": 1,
+    "risk management": 1,
+    "legal consulting": 1,
+    "data center operations": 1,
+    "technical support": 1,
+    "workload balancing": 1,
+    "servicenow": 1,
+    "datadog": 1,
+    "it systems": 1,
+    "business analysis": 1,
+    "digital marketing": 1,
+    "data analytics": 1,
+    "reporting": 1,
+    "real estate credit": 1,
+    "asset services": 1,
+    "cloud technologies": 1,
+    "data lake": 1,
+    "data warehouse": 1,
+    "cloud data engineering": 1,
+    "data infrastructure": 1,
+    "regulatory reporting": 1,
+    "financial control": 1,
+    "market data": 1,
+    "vendor management": 1,
+    "procurement": 1,
+    "hedge fund operations": 1
+  },
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": "INR 800,000 - 1,500,000 per year (median INR 1,200,000, based on 49 disclosing posting(s))",
+    "top_skills": [
+      "sql",
+      "python",
+      "excel",
+      "power bi",
+      "hive",
+      "tableau",
+      "hadoop",
+      "data governance",
+      "data management",
+      "machine learning"
+    ]
+  },
+  "hiring_outlook": {
+    "label": "Competitive",
+    "reason": "about 302 matching postings (high demand; estimated from Adzuna total count 378, as 120 of 150 checked matched the role) — the role is not senior-level."
+  },
+  "run_notes": [
+    "Adzuna search sent: country=in, title='data analyst', location='bangalore'",
+    "Adzuna returned 150 new posting(s) across 3 page(s); 150 unique deduped in total (Adzuna total count 378).",
+    "Postings analysed: 120 relevant postings — 120 from the original title search and 0 added by broadened searches.",
+    "Assumption: Adzuna salaries treated as annual (in -> INR); per-country floor assumption: 240,000 INR/year minimum.",
+    "Assumption: 2 posting(s) below the India floor of 240,000 INR/year were excluded from pay statistics (Adzuna salaries are treated as annual — a currency-blind hourly/monthly guess is never made).",
+    "Assumption: skills counted from Adzuna description snippets only; counts undercount the real market.",
+    "Assumption: only full-time postings were searched.",
+    "Assumption: this brief uses one currency per country (INR for India); that mapping is not verified against Adzuna docs."
+  ]
+}

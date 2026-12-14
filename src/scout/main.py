@@ -112,7 +112,7 @@ def main() -> None:
     output_paths = final.get("output_paths") or {}
 
     print("\n=== Scout run complete ===")
-    print(f"Request: {request.get('role')} | {request.get('location')} | {request.get('seniority')}")
+    print(f"Request: {request.get('role')} | {request.get('location')} | {request.get('seniority') or 'any level'}")
     print(f"Postings fetched: {len(postings)}")
     if final.get("fetch_error"):
         print(f"Fetch error: {final['fetch_error']}")

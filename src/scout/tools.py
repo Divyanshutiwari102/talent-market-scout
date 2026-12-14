@@ -22,6 +22,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import time
 from pathlib import Path
 from typing import Any
@@ -32,7 +33,7 @@ from langchain_core.tools import tool
 
 load_dotenv()
 
-ADZUNA_BASE = "http://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
+ADZUNA_BASE = "https://api.adzuna.com/v1/api/jobs/{country}/search/{page}"
 RESULTS_PER_PAGE = 50
 TARGET_COUNT = 250
 MAX_RETRIES = 3
@@ -42,6 +43,11 @@ CACHE_DIR = Path(".cache")
 
 # Module-level counter: every real HTTP attempt (including retries).
 API_CALL_COUNT = 0
+
+
+def redact(text: str) -> str:
+    """Hide API credentials that HTTP libraries put into error messages."""
+    return re.sub(r"(app_id|app_key|key)=[^&\s'\"]+", r"\1=***", str(text))
 
 
 def _cache_key(country: str, page: int, query: str, location: str) -> str:
@@ -180,8 +186,15 @@ def adzuna_search(
     page = 1
     total_count = 0
     pages_fetched = 0
+    partial_error = None
     while pages_fetched < max_pages and len(all_postings) < max_results:
-        data = _fetch_page(ctry, page, query, location)
+        try:
+            data = _fetch_page(ctry, page, query, location)
+        except Exception as exc:
+            if page == 1:
+                raise RuntimeError(redact(exc)) from None
+            partial_error = redact(exc)  # keep the pages already fetched
+            break
         total_count = data.get("count", 0)
         results = data.get("results", []) or []
         all_postings.extend(results)
@@ -200,6 +213,7 @@ def adzuna_search(
         "after_dedupe": len(deduped),
         "api_calls": API_CALL_COUNT,
         "results": deduped,
+        "partial_error": partial_error,
     }
 
 

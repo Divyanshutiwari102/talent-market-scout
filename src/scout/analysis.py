@@ -16,13 +16,15 @@ from . import tools
 
 # Assumed currency per country (Adzuna docs don't confirm per-country
 # currency; one country = one currency is an assumption, stated in run notes).
-COUNTRY_CURRENCY: dict[str, str] = {"us": "USD", "in": "INR", "gb": "GBP"}
+COUNTRY_CURRENCY: dict[str, str] = {"us": "USD", "in": "INR", "gb": "GBP", "au": "AUD", "ca": "CAD"}
 
 # Country codes -> human-readable names, so run notes say "India" not "in".
 COUNTRY_NAMES: dict[str, str] = {
     "us": "United States",
     "in": "India",
     "gb": "United Kingdom",
+    "au": "Australia",
+    "ca": "Canada",
 }
 
 

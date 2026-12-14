@@ -18,7 +18,7 @@ filter -> broaden and retry (at most twice) -> analyse -> write brief.
 - Adzuna's estimated salaries are left out of pay figures. Fewer data points,
   but only salaries stated in postings.
 - One currency per country, with no conversion.
-- Hiring outlook uses two simple signals: total postings (200 or more means
+- Hiring outlook uses two simple signals: estimated matching postings (200 or more means
   high demand) and seniority. It does not measure talent supply.
 - Memory is in-process, so a paused run is lost if the program stops.
 
@@ -33,13 +33,13 @@ I now check real output, and test the full graph, not only single functions.
 
 ## Limitations
 - Adzuna gives short description snippets, so skills are undercounted.
-- The skill signal can be very weak (Texas sample: top skill in 4% of
-  postings). Confidence shows Low, but skills are still listed.
+- The skill signal can be very weak. In that case the brief shows Low
+  confidence and recommends no skills.
+- Top employers can include staffing agencies; they are not filtered out.
 - Text written by Gemini is not fully checked by code.
 - Only the first few result pages are analysed (samples used 3).
 
 ## What I would do next
-- Recommend no skills when the signal is too weak.
 - Fetch full job descriptions where allowed.
 - Tune thresholds with more real searches.
 - Save paused runs to a database.

@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from pathlib import Path
 from typing import Any
 
@@ -127,9 +128,11 @@ def parse_request(state: ScoutState) -> ScoutState:
         f"{request}\n"
         "Decide if it is ambiguous and needs clarifying questions. "
         "A request is ambiguous if the role or location is missing, or the role "
-        "is too vague (e.g. just 'Engineer'). If ambiguous, draft 1-3 clarifying "
+        "is too vague (e.g. just 'Engineer'). Seniority, remote_on_site and currency are optional: if only these are missing, the request is NOT ambiguous. If ambiguous, draft 1-3 clarifying "
         "questions, each tagged with the request field it fills (role, location, "
-        "or seniority). Extract any fields you already know into `normalized`. "
+        "or seniority). Extract any fields you already know into `normalized`, "
+        "using only these keys: role, location, seniority, remote_on_site, "
+        "currency, country (two-letter code such as in, us, gb). "
         "Ask about location before role only when location is missing and role "
         "is present."
     )
@@ -255,6 +258,34 @@ def apply_answers(state: ScoutState) -> ScoutState:
     }
 
 
+# Place words used to pick the Adzuna country. Matched as whole words.
+_COUNTRY_WORDS: dict[str, tuple[str, ...]] = {
+    "in": ("india", "bangalore", "bengaluru", "mumbai", "delhi", "pune",
+           "hyderabad", "chennai", "kolkata", "gurgaon", "gurugram", "noida",
+           "ahmedabad", "jaipur", "kochi", "indore", "chandigarh", "patna",
+           "lucknow", "nagpur", "coimbatore"),
+    "us": ("us", "usa", "united states", "texas", "california", "new york",
+           "austin", "dallas", "houston", "seattle", "boston", "chicago",
+           "san francisco"),
+    "gb": ("uk", "united kingdom", "england", "london", "manchester"),
+    "au": ("australia", "sydney", "melbourne"),
+    "ca": ("canada", "toronto", "vancouver"),
+}
+# Locations that mean "do not filter by place".
+_NO_PLACE = {"", "unspecified", "remote", "anywhere", "india", "us", "usa",
+             "united states", "uk", "united kingdom", "australia", "canada"}
+
+
+def _country_for(location: str, hint: str = "") -> str | None:
+    """Country code from the place name, else the model's hint, else None."""
+    text = " " + " ".join(re.findall(r"[a-z]+", location.lower())) + " "
+    for code, words in _COUNTRY_WORDS.items():
+        if any(f" {w} " in text for w in words):
+            return code
+    hint = (hint or "").strip().lower()
+    return hint if hint in _COUNTRY_WORDS else None
+
+
 # ---------------------------------------------------------------------------
 # plan_search
 # ---------------------------------------------------------------------------
@@ -265,12 +296,32 @@ def plan_search(state: ScoutState) -> ScoutState:
     role = (request.get("role") or "").strip()
     location = (request.get("location") or "").strip()
     seniority = (request.get("seniority") or "").strip()
-    loc_lower = location.lower()
-    country = os.getenv("ADZUNA_COUNTRY", "us")
-    if any(c in loc_lower for c in ("bangalore", "india", "mumbai", "delhi")):
-        country = "in"
-    elif any(c in loc_lower for c in ("us", "usa", "texas", "california", "new york")):
-        country = "us"
+    run_notes = list(state.get("run_notes", []))
+    country = _country_for(location, str(request.get("country") or ""))
+    if country is None:
+        country = os.getenv("ADZUNA_COUNTRY", "us")
+        run_notes.append(
+            f"Assumption: could not tell the country for '{location}'; searched "
+            f"{analysis.country_name(country)}."
+        )
+    if location.lower() in _NO_PLACE:
+        if location.lower() in ("remote", "unspecified", "anywhere"):
+            run_notes.append(
+                f"Assumption: location '{location}' is not a place, so the whole "
+                "country was searched."
+            )
+        location = ""
+    if request.get("remote_on_site"):
+        run_notes.append(
+            f"Note: the '{request['remote_on_site']}' preference was not used "
+            "as a search filter."
+        )
+    wanted = str(request.get("currency") or "").upper()
+    if wanted and wanted != analysis.currency_for(country):
+        run_notes.append(
+            f"Note: {wanted} was requested, but pay is shown in "
+            f"{analysis.currency_for(country)}; no currency conversion is done."
+        )
     # Seniority goes into the Adzuna query so the search itself is seniority-aware.
     query = f"{seniority} {role}".strip() if seniority else role
     plan = {
@@ -284,7 +335,7 @@ def plan_search(state: ScoutState) -> ScoutState:
         # never repeats an earlier search.
         "searched_combos": [[query.lower(), location.lower()]],
     }
-    return {"search_plan": plan}
+    return {"search_plan": plan, "run_notes": run_notes}
 
 
 # ---------------------------------------------------------------------------
@@ -361,6 +412,11 @@ def fetch_postings(state: ScoutState) -> ScoutState:
             args["location"] = location
             args["country"] = country
             tool_out = tools.adzuna_search.invoke(args)
+            if tool_out.get("partial_error"):
+                run_notes.append(
+                    "Some result pages could not be fetched: "
+                    f"{tool_out['partial_error']}"
+                )
             fetched = tool_out.get("results", []) or []
             for p in fetched:  # flag the source before dedupe (first fetch wins)
                 p["_broadened"] = bool(broadened)
@@ -368,7 +424,7 @@ def fetch_postings(state: ScoutState) -> ScoutState:
             pages_fetched += int(tool_out.get("pages_fetched", 0) or 0)
             adzuna_count = int(tool_out.get("count", 0) or 0)
     except Exception as exc:  # Adzuna/Gemini error — record, never crash
-        fetch_error = str(exc)
+        fetch_error = tools.redact(exc)
         run_notes.append(f"fetch_postings error: {fetch_error}")
 
     combined = existing + new_postings
@@ -407,6 +463,39 @@ def fetch_postings(state: ScoutState) -> ScoutState:
 # filter_relevant
 # ---------------------------------------------------------------------------
 
+def _title_words(title: str) -> set[str]:
+    """Lowercase words of a title with common spellings unified."""
+    text = title.lower()
+    text = re.sub(r"\bsr\b\.?", "senior", text)
+    text = re.sub(r"\bjr\b\.?", "junior", text)
+    text = re.sub(r"\b(front|back)[ -]end\b", r"\1end", text)
+    return {w.rstrip("s") if len(w) > 3 else w
+            for w in re.findall(r"[a-z0-9+#.]*[a-z0-9+#]", text)}
+
+
+def _title_matches(variant: str, title: str) -> bool:
+    """True when the posting title is the searched role (or a close form).
+
+    All role words of the variant must be in the title, or the title must be a
+    shorter form of the variant ("Analyst"). A senior-level search only keeps
+    senior-level titles; a junior search drops senior ones.
+    """
+    senior = _title_words(" ".join(SENIOR_LEVEL))
+    levels = senior | {"junior"}
+    wanted, got = _title_words(variant), _title_words(title)
+    core = wanted - levels
+    level = wanted & levels
+    if not core or not got:
+        return False
+    if level & senior and not got & senior:
+        return False
+    if "junior" in level and got & senior:
+        return False
+    if core <= got:
+        return True
+    return got <= core and bool(got & _title_words(" ".join(_JOB_NOUNS)))
+
+
 def filter_relevant(state: ScoutState) -> ScoutState:
     """Keep postings whose title matches one of the search-plan title variants.
 
@@ -423,12 +512,10 @@ def filter_relevant(state: ScoutState) -> ScoutState:
     if not variants:
         return {"relevant_postings": list(postings)}
 
-    relevant: list[dict[str, Any]] = []
-    for p in postings:
-        title = (p.get("title") or "").strip()
-        title_l = title.lower()
-        if any(v and (v in title_l or title_l in v) for v in variants):
-            relevant.append(p)
+    relevant = [
+        p for p in postings
+        if any(_title_matches(v, p.get("title") or "") for v in variants)
+    ]
     return {"relevant_postings": relevant}
 
 
@@ -734,6 +821,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         "Assumption: skills counted from Adzuna description snippets only; "
         "counts undercount the real market."
     )
+    run_notes.append("Assumption: only full-time postings were searched.")
     run_notes.append(
         f"Assumption: this brief uses one currency per country ({currency} "
         f"for {analysis.country_name(country)}); that mapping is not verified "
@@ -779,16 +867,26 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # Recommend only skills found in at least 3 postings.
     top_skills = [skill for skill, count in skills.items() if count >= 3][:10]
     top_share = 0.0
+    thin_skills = False
     if n_relevant and skills:
         top_share = max(skills.values()) / n_relevant
     # Skills insight wording: when the top skill is under 10% of postings the
     # signal is too weak to rank skills (confidence is Low for that case too).
     if top_share < 0.10 and skills:
+        top_skills = []
         _lead_skill = max(skills, key=skills.get)
         skills_comment = (
             f"the top skill ({_lead_skill}) appears in under 10% of postings — "
             f"the signal is too weak to rank skills."
         )
+    elif skills and n_relevant >= 20 and max(skills.values()) < 5:
+        top_skills = []
+        _lead_skill = max(skills, key=skills.get)
+        skills_comment = (
+            f"the top skill ({_lead_skill}) appears in only {skills[_lead_skill]} "
+            f"postings — the signal is too weak to rank skills."
+        )
+        thin_skills = True
     elif top_skills:
         skills_comment = f"screen for {', '.join(top_skills[:5])}."
     else:
@@ -808,7 +906,12 @@ def analyze_postings(state: ScoutState) -> ScoutState:
 
     # Hiring outlook — hard-coded in Python; two signals only.
     adzuna_total = int(plan.get("adzuna_total_count") or 0)
-    high_demand = adzuna_total >= 200
+    # Adzuna matches keywords anywhere in a posting, so scale its raw count by the
+    # share of checked postings that really are the searched role.
+    matching_estimate = (
+        round(adzuna_total * min(n_relevant / len(postings), 1.0)) if postings else 0
+    )
+    high_demand = matching_estimate >= 200
     demand_word = "high" if high_demand else "moderate"
 
     role_text = (
@@ -822,8 +925,9 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         or seniority.lower() in SENIOR_LEVEL
     )
     base_reason = (
-        f"Adzuna total count {adzuna_total} "
-        f"({demand_word} demand) — "
+        f"about {matching_estimate} matching postings ({demand_word} demand; "
+        f"estimated from Adzuna total count {adzuna_total}, as {n_relevant} of "
+        f"{len(postings)} checked matched the role) — "
         f"the role {'is' if specialised else 'is not'} senior-level."
     )
     # Too few postings to judge the market: never "Favourable".
@@ -851,6 +955,11 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     # template and the LLM path. Y = Adzuna total count of the original search.
     if n_broadened:
         analysed_sentence = f"Analysed {n_relevant} postings, including broader searches."
+    elif adzuna_total and n_relevant < len(postings):
+        analysed_sentence = (
+            f"Checked {len(postings)} of {adzuna_total} search results; "
+            f"{n_relevant} matched the role."
+        )
     elif adzuna_total and adzuna_total >= n_relevant:
         analysed_sentence = f"Analysed {n_relevant} of {adzuna_total} matching postings."
     else:
@@ -883,7 +992,7 @@ def analyze_postings(state: ScoutState) -> ScoutState:
         (
             "Skills signal",
             f"{len(skills)} distinct skill(s) identified, counted once per posting with variants merged — {skills_comment}",
-            _confidence_skills(n_relevant, top_share),
+            _confidence_skills(n_relevant, 0.0 if thin_skills else top_share),
             n_relevant,
         ),
         (
@@ -955,7 +1064,8 @@ def analyze_postings(state: ScoutState) -> ScoutState:
                 f"by broadened retries).\n"
                 f"- Recency: {recency}% posted within the last 14 days.\n"
                 f"- Top employers: {employers}\n"
-                f"- Adzuna total count of the original search: {adzuna_total}.\n"
+                f"- Estimated postings matching the role in this market: about "
+                f"{matching_estimate}.\n"
                 f"- Pay (annual, {currency}): median {format_money(pay['median'], currency)}, middle 50% "
                 f"[{format_money(pay['middle_50'][0], currency)}, {format_money(pay['middle_50'][1], currency)}], "
                 f"{pay['disclosing_pct']}% of postings disclose actual pay "
@@ -966,7 +1076,9 @@ def analyze_postings(state: ScoutState) -> ScoutState:
                 f"- Hiring outlook: {outlook} — {outlook_reason}\n"
                 f"- Assumptions noted this run: {assumptions}\n\n"
                 "Write:\n"
-                "1. \"summary\": 2-3 sentences a recruiter can forward to a client.\n"
+                "1. \"summary\": exactly one sentence a recruiter can forward to a "
+                "client. Say 'advertised salary', never what candidates expect. Do "
+                "not tell the client to hurry.\n"
                 "2. \"insights\": exactly 4, in this order — (1) demand: how hard or "
                 "fast to hire; (2) pay: what salary to budget; (3) skills: what to "
                 "source and screen for; (4) recency: how fresh the market is. One "
@@ -976,7 +1088,9 @@ def analyze_postings(state: ScoutState) -> ScoutState:
                 "are set by Python — write only title and text for pay and skills."
             )
             out = narrative_llm.invoke(prompt)
-            llm_summary = (out.summary or "").strip()
+            llm_summary = re.split(
+                r"(?<=[.!?])\s+(?=[A-Z])", (out.summary or "").strip()
+            )[0]
             if llm_summary:
                 # Python guarantees the analysed-postings sentence is present even
                 # when the LLM supplies the summary wording.
@@ -1017,12 +1131,20 @@ def analyze_postings(state: ScoutState) -> ScoutState:
     insights = []
     for i, (title, ttext, conf, count) in enumerate(insight_specs):
         ttl, text = title, ttext
-        if i < len(insight_texts) and i in (1, 2):  # pay and skills only
+        weak_skills = i == 2 and bool(skills) and (top_share < 0.10 or thin_skills)  # keep the honest Python text
+        if i < len(insight_texts) and i in (1, 2) and not weak_skills:
             if insight_texts[i][0]:
                 ttl = insight_texts[i][0]
             if insight_texts[i][1]:
                 text = insight_texts[i][1]
         insights.append(Insight(title=ttl, text=text, confidence=conf, posting_count=count))
+
+    if n_relevant == 0:
+        insights = [
+            Insight(title=x.title, text="No relevant postings, so there is no data.",
+                    confidence="Low", posting_count=0)
+            for x in insights
+        ]
 
     # Python guarantees the skewness callout in the skills insight even when
     # the LLM replaced the skills text (index 2 is the LLM-overridden one).
@@ -1037,6 +1159,20 @@ def analyze_postings(state: ScoutState) -> ScoutState:
             title=old.title, text=old.text + suffix,
             confidence=old.confidence, posting_count=old.posting_count,
         )
+
+    if state.get("fetch_error") and not postings:
+        summary = (
+            "Job data could not be fetched, so this brief says nothing about "
+            "the market. Please run the search again later."
+        )
+        outlook_reason = (
+            "No data: the job search failed. This is not a real market reading."
+        )
+        for i, ins in enumerate(insights):
+            insights[i] = Insight(
+                title=ins.title, text="No data: the job search failed.",
+                confidence="Low", posting_count=0,
+            )
 
     brief = Brief(
         summary=summary,
@@ -1093,9 +1229,10 @@ def _brief_markdown(brief: dict[str, Any]) -> str:
     lines.append(f"- Relevant postings: {d.get('relevant_postings')}")
     lines.append(f"- Fetched total: {d.get('fetched_total')}")
     lines.append(f"- Recency (posted within 14 days): {d.get('recency_pct')}%")
-    lines.append("- Top employers: " + ", ".join(
+    employers_text = ", ".join(
         f"{e.get('employer')} ({e.get('count')})" for e in (d.get("top_employers") or [])
-    ) or "none")
+    )
+    lines.append(f"- Top employers: {employers_text or 'none'}")
     lines.append(f"- From original title: {d.get('from_original_title', 0)}")
     lines.append(f"- From broadened searches: {d.get('from_broadened', 0)}")
     lines.append("\n## Pay\n")
@@ -1122,7 +1259,8 @@ def _brief_markdown(brief: dict[str, Any]) -> str:
     rec = brief.get("recommendations", {}) or {}
     lines.append(f"- Job title: {rec.get('job_title')}")
     lines.append(f"- Salary band: {rec.get('salary_band')}")
-    lines.append("- Top skills: " + ", ".join(rec.get("top_skills") or []))
+    rec_skills = ", ".join(rec.get("top_skills") or [])
+    lines.append(f"- Top skills: {rec_skills or 'no reliable skill signal in these postings'}")
     lines.append("\n## Hiring Outlook\n")
     ho = brief.get("hiring_outlook", {}) or {}
     lines.append(f"- {ho.get('label')} — {ho.get('reason')}")
