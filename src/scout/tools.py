@@ -50,9 +50,17 @@ def redact(text: str) -> str:
     return re.sub(r"(app_id|app_key|key)=[^&\s'\"]+", r"\1=***", str(text))
 
 
+def max_days_old() -> int:
+    """Date range of the search, in days."""
+    try:
+        return int(os.getenv("ADZUNA_MAX_DAYS_OLD", "60"))
+    except ValueError:
+        return 60
+
+
 def _cache_key(country: str, page: int, query: str, location: str) -> str:
     """Cache key — never includes app_id or app_key."""
-    raw = f"{country}|{page}|{query}|{location}"
+    raw = f"{country}|{page}|{query}|{location}|{max_days_old()}"
     return hashlib.sha256(raw.encode()).hexdigest()[:16]
 
 
@@ -64,7 +72,8 @@ def _cache_path(country: str, page: int, query: str, location: str) -> Path:
 
 def _read_cache(country: str, page: int, query: str, location: str) -> dict[str, Any] | None:
     p = _cache_path(country, page, query, location)
-    if p.exists():
+    # Cached responses expire after a day so "recent" stays true.
+    if p.exists() and time.time() - p.stat().st_mtime < 86400:
         try:
             return json.loads(p.read_text(encoding="utf-8"))
         except Exception:
@@ -119,6 +128,7 @@ def _fetch_page(
         "where": location,
         "results_per_page": RESULTS_PER_PAGE,
         "full_time": 1,
+        "max_days_old": max_days_old(),
     }
     last_error: str | None = None
     for attempt in range(retries):
@@ -175,7 +185,7 @@ def adzuna_search(
     Never sends ``salary_period`` or ``include_salary_details``.
     """
     global API_CALL_COUNT
-    API_CALL_COUNT = 0
+    calls_before = API_CALL_COUNT
     ctry = country or os.getenv("ADZUNA_COUNTRY", "us")
     try:
         max_pages = int(os.getenv("ADZUNA_MAX_PAGES", "1"))
@@ -211,7 +221,7 @@ def adzuna_search(
         "fetched": len(all_postings),
         "pages_fetched": pages_fetched,
         "after_dedupe": len(deduped),
-        "api_calls": API_CALL_COUNT,
+        "api_calls": API_CALL_COUNT - calls_before,
         "results": deduped,
         "partial_error": partial_error,
     }

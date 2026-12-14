@@ -50,3 +50,6 @@ ENV/
 *.swo
 .DS_Store
 Thumbs.db
+# Local tool settings
+.claude/
+.pytest_cache/

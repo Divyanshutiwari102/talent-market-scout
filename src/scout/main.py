@@ -58,6 +58,7 @@ def main() -> None:
     load_dotenv()
     _require_keys()
     model.reset_counters()
+    tools.API_CALL_COUNT = 0
 
     if len(sys.argv) > 1:
         request_text = " ".join(sys.argv[1:]).strip()

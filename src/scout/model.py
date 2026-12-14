@@ -59,7 +59,8 @@ def get_llm(
         llm = llm.bind_tools(tools)
     if structured is not None:
         llm = llm.with_structured_output(schema=structured, method="json_schema")
-    return _CountingLLM(llm)
+    # Retry transient errors and malformed structured output.
+    return _CountingLLM(llm.with_retry(stop_after_attempt=3))
 
 
 def count_adzuna_tool_call() -> None:

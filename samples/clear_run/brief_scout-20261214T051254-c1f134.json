@@ -1,0 +1,140 @@
+{
+  "summary": "The Bangalore market for Data Analysts shows moderate demand with a median advertised salary of INR 1,100,000, where over half of the opportunities were posted recently. Checked 130 of 131 search results; 42 matched the role.",
+  "insights": [
+    {
+      "title": "Demand volume",
+      "text": "42 relevant posting(s) across 37 distinct employer(s) — move quickly: this is an active market. Hiring is spread across many employers — no single employer dominates.",
+      "confidence": "High",
+      "posting_count": 42
+    },
+    {
+      "title": "Pay",
+      "text": "Budget between INR 900,000 and INR 1,450,000 annually to remain competitive, keeping in mind that only a small fraction of postings disclose actual pay.",
+      "confidence": "Medium",
+      "posting_count": 6
+    },
+    {
+      "title": "Skills",
+      "text": "Screen candidates for core capabilities including data governance, reporting, analytics, data management, and data quality.",
+      "confidence": "Medium",
+      "posting_count": 42
+    },
+    {
+      "title": "Recency",
+      "text": "52.4% of relevant postings were posted within the last 14 days — a fresh market: expect listings to move fast.",
+      "confidence": "High",
+      "posting_count": 42
+    }
+  ],
+  "demand": {
+    "relevant_postings": 42,
+    "fetched_total": 130,
+    "from_original_title": 42,
+    "from_broadened": 0,
+    "recency_pct": 52.4,
+    "top_employers": [
+      {
+        "employer": "MiQ",
+        "count": 2
+      },
+      {
+        "employer": "Revantage",
+        "count": 2
+      },
+      {
+        "employer": "HyrHub",
+        "count": 2
+      },
+      {
+        "employer": "eBay",
+        "count": 2
+      },
+      {
+        "employer": "JPMorganChase",
+        "count": 2
+      }
+    ]
+  },
+  "pay": {
+    "median": 1100000.0,
+    "middle_50": [
+      900000.0,
+      1450000.0
+    ],
+    "disclosing_pct": 14.3,
+    "currency": "INR",
+    "period": "annual"
+  },
+  "skills": {
+    "data governance": 5,
+    "reporting": 4,
+    "analytics": 4,
+    "data management": 3,
+    "data quality": 3,
+    "sql": 2,
+    "data pipelines": 2,
+    "automation": 2,
+    "statistics": 2,
+    "data science": 2,
+    "data analysis": 2,
+    "business analysis": 2,
+    "data modeling": 2,
+    "data infrastructure": 1,
+    "metadata": 1,
+    "relational databases": 1,
+    "data systems": 1,
+    "infrastructure management": 1,
+    "etl": 1,
+    "elt": 1,
+    "upi": 1,
+    "business intelligence": 1,
+    "tableau": 1,
+    "marketing analytics": 1,
+    "data analytics": 1,
+    "data warehouse": 1,
+    "database": 1,
+    "data integration": 1,
+    "azure": 1,
+    "ecommerce": 1,
+    "data visualization": 1,
+    "conversational analytics": 1,
+    "data engineering": 1,
+    "salesforce": 1,
+    "crm": 1,
+    "data warehousing": 1,
+    "alternative assets data": 1,
+    "workday": 1,
+    "python": 1,
+    "pyspark": 1,
+    "aws": 1,
+    "gis": 1,
+    "ediscovery": 1,
+    "data processing": 1,
+    "data automation": 1
+  },
+  "recommendations": {
+    "job_title": "Data Analyst",
+    "salary_band": "INR 900,000 - 1,450,000 per year (median INR 1,100,000, based on 6 disclosing posting(s))",
+    "top_skills": [
+      "data governance",
+      "reporting",
+      "analytics",
+      "data management",
+      "data quality"
+    ]
+  },
+  "hiring_outlook": {
+    "label": "Favourable",
+    "reason": "about 42 matching postings (moderate demand; estimated from Adzuna total count 131, as 42 of 130 checked matched the role) — the role is not senior-level."
+  },
+  "run_notes": [
+    "Search plan: postings from the last 60 days, target up to 150 per title.",
+    "Adzuna search sent: country=in, title='data analyst', location='bangalore'",
+    "Adzuna returned 130 new posting(s) across 3 page(s); 130 unique deduped in total (Adzuna total count 131).",
+    "Postings analysed: 42 relevant postings — 42 from the original title search and 0 added by broadened searches.",
+    "Assumption: Adzuna salaries treated as annual (in -> INR); per-country floor assumption: 240,000 INR/year minimum.",
+    "Assumption: skills counted from Adzuna description snippets only; counts undercount the real market.",
+    "Assumption: only full-time postings were searched.",
+    "Assumption: this brief uses one currency per country (INR for India); that mapping is not verified against Adzuna docs."
+  ]
+}

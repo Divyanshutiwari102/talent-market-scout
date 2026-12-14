@@ -29,6 +29,16 @@ class ClarifyingQuestion(BaseModel):
     question: str = Field(description="The clarifying question text")
 
 
+class ExtractedRequest(BaseModel):
+    """Fields read from the request text."""
+    role: Optional[str] = None
+    location: Optional[str] = None
+    seniority: Optional[str] = None
+    remote_on_site: Optional[str] = None
+    currency: Optional[str] = None
+    country: Optional[str] = Field(default=None, description="two-letter code")
+
+
 class ParseRequestOut(BaseModel):
     """LLM structured output for parse_request."""
     ambiguous: bool = Field(description="True if the request needs clarifying questions")
@@ -36,8 +46,8 @@ class ParseRequestOut(BaseModel):
         default_factory=list,
         description="1-3 clarifying questions, each tagged with its field (only when ambiguous)",
     )
-    normalized: dict = Field(
-        default_factory=dict, description="Request fields the LLM could already extract"
+    normalized: ExtractedRequest = Field(
+        default_factory=ExtractedRequest, description="Request fields the LLM could already extract"
     )
 
 

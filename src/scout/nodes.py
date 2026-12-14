@@ -150,14 +150,25 @@ def parse_request(state: ScoutState) -> ScoutState:
             else:
                 questions.append({"field": "", "question": str(q)})
         questions = questions[:3]
-        normalized = dict(getattr(out, "normalized", {}) or {})
+        extracted = getattr(out, "normalized", None)
+        if hasattr(extracted, "model_dump"):
+            extracted = extracted.model_dump(exclude_none=True)
+        normalized = {k: v for k, v in (extracted or {}).items() if v}
     except Exception as exc:  # Gemini failure — state it clearly, never hide
+        # Rule-based read of "Role, Location" so a clear request still runs.
+        parts = [x.strip() for x in str(request.get("raw") or "").split(",")]
+        if len(parts) >= 2 and len(parts[0].split()) >= 2 and parts[1]:
+            request.setdefault("role", parts[0])
+            request.setdefault("location", parts[1])
+            ambiguous = False
+        else:
+            ambiguous = True
         run_notes.append(f"Gemini parse_request failed: {exc}; using rule-based fallback.")
         if not request.get("location"):
             questions.append({"field": "location", "question": "What location?"})
         if not request.get("role"):
             questions.append({"field": "role", "question": "What job role are you hiring for?"})
-        if not request.get("seniority") and len(questions) < 3:
+        if ambiguous and not request.get("seniority") and len(questions) < 3:
             questions.append({"field": "seniority", "question": "What seniority level?"})
     merged = {**request, **normalized}
     return {
@@ -335,6 +346,12 @@ def plan_search(state: ScoutState) -> ScoutState:
         # never repeats an earlier search.
         "searched_combos": [[query.lower(), location.lower()]],
     }
+    plan["max_days_old"] = tools.max_days_old()
+    plan["target_count"] = min(plan["max_pages"] * tools.RESULTS_PER_PAGE, tools.TARGET_COUNT)
+    run_notes.append(
+        f"Search plan: postings from the last {plan['max_days_old']} days, "
+        f"target up to {plan['target_count']} per title."
+    )
     return {"search_plan": plan, "run_notes": run_notes}
 
 
@@ -388,12 +405,15 @@ def fetch_postings(state: ScoutState) -> ScoutState:
     pages_fetched = 0
     adzuna_count = 0
     broadened = int(plan.get("broaden_stage", 0)) > 0
+    used = [query]
     try:
         result = llm.invoke([
             HumanMessage(
                 content=(
                     "Use the adzuna_search tool to find "
                     f"{query} jobs in {location}, country {country}. "
+                    "Call it once with that title. You may call it up to 2 more times with "
+                    "other common wordings of the SAME job (not a different job). "
                     "Pass the query and location already lowercased and trimmed."
                 )
             )
@@ -401,28 +421,31 @@ def fetch_postings(state: ScoutState) -> ScoutState:
         tool_calls = getattr(result, "tool_calls", None) or []
         if not tool_calls:
             run_notes.append("Gemini did not call the Adzuna tool; no postings fetched.")
-        for tc in tool_calls:
-            if tc.get("name") != "adzuna_search":
-                continue
+        calls = [tc for tc in tool_calls if tc.get("name") == "adzuna_search"]
+        for tc in calls:
+            wording = str((tc.get("args") or {}).get("query") or "").strip().lower()
+            # Accept a model wording only if it shares a word with the planned title.
+            if not broadened and wording and wording not in used and len(used) < 3 \
+                    and set(wording.split()) & set(query.split()):
+                used.append(wording)
+        for i, title in enumerate(used if calls else []):
             model.count_adzuna_tool_call()
-            args = dict(tc.get("args", {}) or {})
-            # Always use the (possibly broadened) search-plan values, so every
-            # retry genuinely sends a different search dictated by the plan.
-            args["query"] = query
-            args["location"] = location
-            args["country"] = country
-            tool_out = tools.adzuna_search.invoke(args)
+            tool_out = tools.adzuna_search.invoke(
+                {"query": title, "location": location, "country": country}
+            )
             if tool_out.get("partial_error"):
                 run_notes.append(
-                    "Some result pages could not be fetched: "
-                    f"{tool_out['partial_error']}"
+                    f"Some result pages could not be fetched: {tool_out['partial_error']}"
                 )
             fetched = tool_out.get("results", []) or []
             for p in fetched:  # flag the source before dedupe (first fetch wins)
-                p["_broadened"] = bool(broadened)
+                p["_broadened"] = broadened
             new_postings.extend(fetched)
             pages_fetched += int(tool_out.get("pages_fetched", 0) or 0)
-            adzuna_count = int(tool_out.get("count", 0) or 0)
+            if i == 0:  # demand estimate uses the planned title's count only
+                adzuna_count = int(tool_out.get("count", 0) or 0)
+        if calls and len(used) > 1:
+            run_notes.append(f"Model also searched these wordings: {', '.join(used[1:])}.")
     except Exception as exc:  # Adzuna/Gemini error — record, never crash
         fetch_error = tools.redact(exc)
         run_notes.append(f"fetch_postings error: {fetch_error}")
@@ -439,6 +462,7 @@ def fetch_postings(state: ScoutState) -> ScoutState:
         total_count_value = adzuna_count
     updated_plan = {
         **plan,
+        "title_variants": _merge_variants(plan.get("title_variants") or [], *used),
         "adzuna_total_count": total_count_value,
         "from_original_title": n_original,
         "from_broadened": n_broadened,
@@ -731,21 +755,21 @@ def _extract_skills(
 # ---------------------------------------------------------------------------
 
 def _confidence_demand(n_relevant: int, n_employers: int) -> str:
+    if n_relevant < 10:
+        return "Low"
     if n_relevant >= 30 and n_employers >= 4:
         return "High"
-    if 10 <= n_relevant < 30 or 2 <= n_employers <= 3:
-        return "Medium"
-    return "Low"
+    return "Medium"
 
 
 def _confidence_pay(disclosing: int, n_relevant: int, spread_ratio: float | None) -> str:
     disclose_pct = disclosing / n_relevant * 100 if n_relevant else 0.0
+    if disclosing < 5:
+        return "Low"
     narrow = spread_ratio is not None and spread_ratio <= 3.0
     if disclosing >= 15 and disclose_pct >= 40 and narrow:
         return "High"
-    if 5 <= disclosing < 15 or 20 <= disclose_pct < 40 or not narrow:
-        return "Medium"
-    return "Low"
+    return "Medium"
 
 
 def _confidence_skills(n_relevant: int, top_share: float) -> str:
@@ -755,6 +779,8 @@ def _confidence_skills(n_relevant: int, top_share: float) -> str:
     market is not converging on a clear skill set. A top skill under 10% of
     postings means the signal is too weak to rank skills at all -> Low.
     """
+    if n_relevant < 5:
+        return "Low"
     if n_relevant >= 20 and top_share >= 0.30:
         return "High"
     if top_share < 0.10:
@@ -894,15 +920,9 @@ def analyze_postings(state: ScoutState) -> ScoutState:
 
     # Confidence levels (Python thresholds from PLAN.md).
     disclosing = pay["disclosing"]
-    salaries_mid = [
-        analysis.salary_midpoint(p.get("salary_min"), p.get("salary_max"))
-        for p in relevant
-        if tools._has_actual_salary(p)
-    ]
-    salaries_mid = [s for s in salaries_mid if s is not None]
-    spread_ratio = None
-    if salaries_mid:
-        spread_ratio = max(salaries_mid) / min(salaries_mid) if min(salaries_mid) else None
+    # Spread = q3 / q1, so a single outlier salary cannot lower confidence.
+    q1, q3 = pay["middle_50"]
+    spread_ratio = q3 / q1 if q1 and q3 else None
 
     # Hiring outlook — hard-coded in Python; two signals only.
     adzuna_total = int(plan.get("adzuna_total_count") or 0)

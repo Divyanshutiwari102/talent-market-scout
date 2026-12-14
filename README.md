@@ -74,6 +74,22 @@ Run the tests:
 pytest -q
 ```
 
+Web UI (handles the clarification pause in the browser):
+
+```bash
+streamlit run app.py
+```
+
+On macOS/Linux, activate with `source .venv/bin/activate` and use `cp .env.example .env`. Python 3.10+.
+
+## Confidence thresholds
+
+| Insight | High | Low | Medium | Why |
+|---|---|---|---|---|
+| Demand, recency | 30+ postings and 4+ employers | under 10 postings | otherwise | under 10 is also the broaden trigger |
+| Pay | 15+ disclosing, 40%+ disclose, q3/q1 at most 3 | under 5 disclosing | otherwise | few or widely spread salaries are weak evidence |
+| Skills | 20+ postings, top skill 30%+ | under 5 postings, or top skill under 10% | otherwise | snippets undercount, so demand a clear leader |
+
 ## Graph flow
 
 ```
